@@ -3,25 +3,27 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 
-// Measures the pulse width of a PWM signal from the rising / falling edge ticks.
 class pwm
 {
 public:
+  using TimestampProvider = std::function<int64_t()>;
+
   pwm();
   ~pwm();
 
-  // Edge handler (called from the pigpio callback thread). tick is in microseconds.
+  void setTimestampProvider(TimestampProvider provider);
   void getTirePWM(int pi, unsigned gpio, unsigned level, std::uint32_t tick);
-
-  // Static callback that is registered with pigpio. `user` must be the pwm object.
   static void _pulseExTire(int pi, unsigned gpio, unsigned level, std::uint32_t tick, void * user);
 
-  // Last measured pulse width [us].
   float getTire();
+  void getTireData(float & value, int64_t & stamp_ns);
 
 private:
   static std::atomic<float> pwm_tire;
+  static std::atomic<int64_t> pwm_stamp_ns;
+  TimestampProvider timestamp_provider_;
 };
 
-#endif  // PWM_HPP_
+#endif

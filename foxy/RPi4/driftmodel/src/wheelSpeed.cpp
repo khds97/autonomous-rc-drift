@@ -16,6 +16,13 @@ double RateEstimator::update(int64_t total_count, double t_s)
   }
 
   const double dt = t_s - history_.front().first;
+  timing_.valid = dt > 0.0;
+  timing_.start_s = history_.front().first;
+  timing_.end_s = t_s;
+  timing_.duration_s = dt;
+  timing_.start_count = history_.front().second;
+  timing_.end_count = total_count;
+  timing_.delta_count = total_count - history_.front().second;
   if (dt <= 0.0) {
     return 0.0;
   }
@@ -39,28 +46,39 @@ void PulsePeriod::pulse(std::uint32_t tick_us)
     period = p;
   }
   has_last_ = true;
+  has_pulse_.store(true, std::memory_order_relaxed);
   packed_.store((static_cast<std::uint64_t>(tick_us) << 32) | period, std::memory_order_relaxed);
+}
+
+PulsePeriod::Timing PulsePeriod::getTiming(
+  std::uint32_t now_us, std::uint32_t timeout_us) const
+{
+  Timing timing;
+  timing.has_pulse = has_pulse_.load(std::memory_order_relaxed);
+  if (!timing.has_pulse) {
+    return timing;
+  }
+
+  const std::uint64_t v = packed_.load(std::memory_order_relaxed);
+  timing.last_tick_us = static_cast<std::uint32_t>(v >> 32);
+  timing.period_us = static_cast<std::uint32_t>(v & 0xFFFFFFFFu);
+  timing.has_period = timing.period_us > 0;
+  const std::int32_t since =
+    static_cast<std::int32_t>(now_us - timing.last_tick_us);
+  timing.age_us = since < 0 ? 0u : static_cast<std::uint32_t>(since);
+  timing.timed_out = timing.age_us > timeout_us;
+  return timing;
 }
 
 double PulsePeriod::rpm(std::uint32_t now_us, double magnets_per_rev, std::uint32_t timeout_us) const
 {
-  const std::uint64_t v = packed_.load(std::memory_order_relaxed);
-  const std::uint32_t last = static_cast<std::uint32_t>(v >> 32);
-  const std::uint32_t period = static_cast<std::uint32_t>(v & 0xFFFFFFFFu);
-  if (period == 0) {
+  const Timing timing = getTiming(now_us, timeout_us);
+  if (!timing.has_period || timing.timed_out) {
     return 0.0;
   }
 
-  // A pulse can arrive between reading "now" and reading the pulse time: treat that as "just now".
-  std::int32_t since = static_cast<std::int32_t>(now_us - last);
-  if (since < 0) {
-    since = 0;
-  }
-  if (static_cast<std::uint32_t>(since) > timeout_us) {
-    return 0.0;
-  }
-
-  const double effective_us = std::max(static_cast<double>(period), static_cast<double>(since));
+  const double effective_us =
+    std::max(static_cast<double>(timing.period_us), static_cast<double>(timing.age_us));
   return 60.0 * 1000000.0 / (effective_us * magnets_per_rev);
 }
 
@@ -116,6 +134,17 @@ wheelSpeed::wheelSpeed(const Config & cfg)
 }
 
 wheelSpeed::~wheelSpeed() {}
+
+wheelSpeed::TimingDiagnostics wheelSpeed::getTimingDiagnostics(
+  std::uint32_t now_tick_us, std::uint32_t timeout_us) const
+{
+  TimingDiagnostics diagnostics;
+  diagnostics.motor = motor_rate_.getTiming();
+  for (int i = 0; i < NUM_WHEELS; ++i) {
+    diagnostics.wheels[i] = wheels_[i].getTiming(now_tick_us, timeout_us);
+  }
+  return diagnostics;
+}
 
 void wheelSpeed::setInitialLevels(int enc_a, int enc_b, int enc_c)
 {
