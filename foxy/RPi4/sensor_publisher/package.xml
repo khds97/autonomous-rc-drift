@@ -2,8 +2,8 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>sensor_publisher</name>
-  <version>0.2.0</version>
-  <description>Dual USB camera and ISM330DHCX IMU publishers for the Raspberry Pi 4 RC drift car (ROS 2 Foxy).</description>
+  <version>0.3.0</version>
+  <description>Unified Raspberry Pi 4 sensor drivers for cameras, ISM330DHCX IMU, wheel encoders, steering PWM and ADS1115 current sensing (ROS 2 Foxy).</description>
 
   <maintainer email="ubuntu@todo.todo">ubuntu</maintainer>
   <license>TODO</license>
@@ -15,6 +15,7 @@
   <depend>std_msgs</depend>
   <depend>image_transport</depend>
   <depend>cv_bridge</depend>
+  <depend>driftmodel_msg</depend>
 
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>

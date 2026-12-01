@@ -15,10 +15,11 @@ find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(image_transport REQUIRED)
 find_package(cv_bridge REQUIRED)
+find_package(driftmodel_msg REQUIRED)
 find_package(OpenCV REQUIRED)
 find_package(Threads REQUIRED)
 
-# Dual camera publisher (V4L2)
+# Dual USB camera publisher (V4L2 / image_transport).
 add_executable(dual_camera_publisher
   src/dual_camera_publisher.cpp)
 
@@ -37,12 +38,11 @@ target_link_libraries(dual_camera_publisher
   ${OpenCV_LIBRARIES}
   Threads::Threads)
 
-# IMU publisher (ISM330DHCX, data-ready interrupt on a GPIO line via libgpiod)
+# ISM330DHCX IMU publisher (I2C + libgpiod).
 add_executable(imu_node
   src/imu_node.cpp)
 
-target_include_directories(imu_node PRIVATE
-  include)
+target_include_directories(imu_node PRIVATE include)
 
 ament_target_dependencies(imu_node
   rclcpp
@@ -52,12 +52,45 @@ target_link_libraries(imu_node
   gpiod
   Threads::Threads)
 
+# Vehicle sensor publisher (ADS1115 + GPIO / pigpio).
+# Keep the previous optional-build behavior when pigpiod_if2 is absent.
+find_library(PIGPIOD_IF2 pigpiod_if2)
+
+if(PIGPIOD_IF2)
+  message(STATUS "pigpiod_if2 found. Building driftmodel_node.")
+  add_executable(driftmodel_node
+    src/driftmodel_node.cpp
+    src/driver.cpp
+    src/ADS1115.cpp
+    src/pubSensorData.cpp
+    src/pwm.cpp
+    src/wheelSpeed.cpp)
+
+  target_include_directories(driftmodel_node PRIVATE include)
+
+  ament_target_dependencies(driftmodel_node
+    rclcpp
+    driftmodel_msg)
+
+  target_link_libraries(driftmodel_node
+    ${PIGPIOD_IF2}
+    Threads::Threads)
+
+  install(TARGETS driftmodel_node
+    DESTINATION lib/${PROJECT_NAME})
+else()
+  message(WARNING "pigpiod_if2 not found. Skipping driftmodel_node. Install libpigpiod-if-dev and rebuild.")
+endif()
+
 install(TARGETS
   dual_camera_publisher
   imu_node
   DESTINATION lib/${PROJECT_NAME})
 
-install(DIRECTORY launch
+install(DIRECTORY include/
+  DESTINATION include)
+
+install(DIRECTORY launch/
   DESTINATION share/${PROJECT_NAME})
 
 ament_package()
