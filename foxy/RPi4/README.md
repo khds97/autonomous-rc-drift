@@ -7,8 +7,7 @@ ROS 2 Foxy packages for the Raspberry Pi 4.
 | Package | Description |
 |---|---|
 | `driftmodel_msg` | Custom `Sensors` message definitions |
-| `driftmodel` | Vehicle sensor data node |
-| `sensor_publisher` | Publishes images from the fixed and rotating cameras and accelerometer and gyroscope data from the ISM330DHCX |
+| `sensor_publisher` | Unified camera, IMU and vehicle sensor drivers (motor RPM, wheel speed, steering PWM and current) |
 
 ## Requirements
 
@@ -57,9 +56,11 @@ Cone-mode sparse checkout also keeps files directly inside the repository root a
 
 ## Install dependencies
 
-Make sure ROS 2 Foxy is installed, then run:
+Make sure ROS 2 Foxy is installed. Install the Raspberry Pi hardware libraries required by the drivers, then run:
 
 ```bash
+sudo apt update
+sudo apt install -y libgpiod-dev gpiod pigpio libpigpiod-if-dev libopencv-dev
 source /opt/ros/foxy/setup.bash
 cd ~/autonomous-rc-drift/foxy/RPi4
 
@@ -101,6 +102,15 @@ source ~/autonomous-rc-drift/foxy/RPi4/install/setup.bash
 ```
 
 ## Run
+
+### All sensors
+
+To start both cameras, the IMU and the vehicle sensor node together (requires pigpio daemon):
+
+```bash
+sudo pigpiod
+ros2 launch sensor_publisher all_sensors.launch.py
+```
 
 ### Cameras and IMU
 
@@ -162,9 +172,16 @@ The camera publisher decodes the V4L2 MJPEG frames to `mono8` images and publish
 
 Connect both cameras before starting the publisher.
 
-### Vehicle sensors
+### Vehicle sensors (motor RPM, wheel speed, steering PWM and current)
 
-The vehicle sensor packages are `driftmodel_msg` and `driftmodel`. Refer to their package-specific instructions before starting the sensor node.
+Start the pigpio daemon once after each boot, then launch the integrated vehicle sensor node:
+
+```bash
+sudo pigpiod
+ros2 launch sensor_publisher driftmodel.launch.py
+```
+
+The node publishes `/sensors` (`driftmodel_msg/msg/Sensors`). See [vehicle sensor wiring and parameters](sensor_publisher/vehicle_sensors.md).
 
 ## Sending camera and IMU data to the laptop
 

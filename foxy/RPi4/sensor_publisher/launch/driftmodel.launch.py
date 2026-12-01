@@ -3,11 +3,10 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    # Only the vehicle sensor node is started here.
-    # The camera / IMU driver of the redesigned hardware is started separately.
+    # Starts the vehicle sensor publisher. The pigpio daemon must be running.
     return LaunchDescription([
         Node(
-            package='driftmodel',
+            package='sensor_publisher',
             executable='driftmodel_node',
             name='driftmodel_node',
             output='screen',

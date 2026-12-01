@@ -1,6 +1,6 @@
 # Sensor Publisher (Raspberry Pi 4 / ROS 2 Foxy)
 
-This package publishes the two USB cameras and the ISM330DHCX IMU from the Raspberry Pi 4. The publishers use capture-related timestamps where the drivers provide them: V4L2 buffer timestamps for camera frames and the kernel GPIO data-ready event timestamp for IMU samples. The timestamps are converted to the Raspberry Pi node clock when the kernel clock source can be identified. This provides a common time base for offline comparison, but does not by itself establish physical sensor synchronization. It is kept separate from the `driftmodel` vehicle sensor package.
+This package publishes the two USB cameras and the ISM330DHCX IMU from the Raspberry Pi 4. The publishers use capture-related timestamps where the drivers provide them: V4L2 buffer timestamps for camera frames and the kernel GPIO data-ready event timestamp for IMU samples. The timestamps are converted to the Raspberry Pi node clock when the kernel clock source can be identified. This provides a common time base for offline comparison, but does not by itself establish physical sensor synchronization. It also contains the vehicle sensor node formerly provided by the separate `driftmodel` package. The custom `driftmodel_msg` interface remains a separate package because it defines the `Sensors` message used by the vehicle sensor node.
 
 ## Nodes
 
@@ -8,6 +8,7 @@ This package publishes the two USB cameras and the ISM330DHCX IMU from the Raspb
 |---|---|
 | `dual_camera_publisher` | Fixed and rotating camera images (V4L2, MJPEG decoded to `mono8`) |
 | `imu_node` | ISM330DHCX accelerometer and gyroscope, read on the data-ready interrupt |
+| `driftmodel_node` | Motor RPM, four wheel speeds, steering PWM and ADS1115 current data |
 
 ## Published topics
 
@@ -18,23 +19,24 @@ This package publishes the two USB cameras and the ISM330DHCX IMU from the Raspb
 | `/camera/rotating/image_raw` | `sensor_msgs/Image` (mono8) | Rotating camera base topic |
 | `/camera/rotating/image_raw/compressed` | `sensor_msgs/CompressedImage` | Rotating camera, compressed image_transport |
 | `/imu/data_raw` | `sensor_msgs/Imu` | Angular velocity (rad/s) and linear acceleration (m/s^2), unmodified |
+| `/sensors` | `driftmodel_msg/msg/Sensors` | Motor, wheel, steering and current measurements |
 
 ## Build
 
 The IMU node reads GPIO edge events with libgpiod (1.x API):
 
 ```bash
-sudo apt install libgpiod-dev gpiod
+sudo apt install libgpiod-dev gpiod pigpio libpigpiod-if-dev
 ```
 
 ```bash
 cd ~/autonomous-rc-drift/foxy/RPi4
 source /opt/ros/foxy/setup.bash
-colcon build --symlink-install --packages-select sensor_publisher
+colcon build --symlink-install --packages-up-to sensor_publisher
 source install/setup.bash
 ```
 
-This package replaces the former `camera_publisher` and `imu_publisher` packages. If they were built before, remove their old `build/`, `install/` and `log/` entries so the old executables are not picked up.
+The `--packages-up-to` option also builds the required `driftmodel_msg` dependency. The vehicle sensor executable is built when `libpigpiod_if2` is installed; otherwise CMake warns and skips `driftmodel_node`.
 
 ## Run
 
@@ -149,6 +151,30 @@ The frame ID is `imu_link`. Orientation is not estimated (`orientation_covarianc
 | `gpio_chip` | `gpiochip0` | GPIO chip the INT1 pin is connected to |
 | `gpio_line` | `23` | Line offset (BCM number on a Raspberry Pi 4) |
 | `event_timeout_ms` | `200` | Warn if no edge arrives for this long |
+
+## Vehicle sensors (formerly driftmodel)
+
+The package also includes the vehicle sensor node. It publishes `/sensors` as `driftmodel_msg/msg/Sensors`.
+
+| Sensor | Pin / address | Notes |
+|---|---|---|
+| Motor encoder A, B, C | GPIO 7, 25, 8 | 3-phase hall decoder, internal pull-up |
+| Wheel hall sensors FL, FR, RL, RR | GPIO 19, 5, 13, 6 | One sensor and 8 magnets per wheel, internal pull-up, falling edge only |
+| Steering PWM (`tire_pwm`) | GPIO 21 | Pulse width in microseconds |
+| ADS1115 current sensor | I2C bus 1, address 0x48, channel 0 | 128 SPS, read in a background thread |
+
+Start the pigpio daemon once after each boot, then launch the node:
+
+```bash
+sudo pigpiod
+ros2 launch sensor_publisher driftmodel.launch.py
+```
+
+The node defaults to 60 Hz. Parameters are `publish_rate_hz` (60.0), `speed_window_s` (0.1), `motor_counts_per_rev` (6.0), `magnets_per_wheel` (8.0), and `rpm_timeout_s` (0.5). The encoder counts-per-revolution value is an assumption and should be validated against the hardware.
+
+The `/sensors` header timestamp is taken at the start of each sampling cycle. The ADS1115 is read in its own thread because one read blocks for about 10 ms, so `current` can be up to one conversion old. Wheel and motor speeds are computed from pigpio tick times at the moment of sampling.
+
+For wiring details and troubleshooting, see [vehicle_sensors.md](vehicle_sensors.md).
 
 ## Current limitations
 
