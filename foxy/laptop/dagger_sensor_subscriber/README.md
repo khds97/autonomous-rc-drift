@@ -1,6 +1,6 @@
 # DAgger sensor subscriber
 
-A lightweight ROS 2 Foxy C++ node for checking reception of the Raspberry Pi sensor streams.
+A lightweight ROS 2 Foxy C++ node running on the laptop to check reception of sensor streams published by the Raspberry Pi.
 
 ## Subscribed topics
 
@@ -17,12 +17,12 @@ The subscriptions use the ROS 2 sensor-data QoS profile (best effort, volatile) 
 
 This node does not synchronize messages or subscribe to `/ctrl_val`. The latter belongs to the laptop-side operator/USB pipeline in the current architecture.
 
-## Build on the Raspberry Pi
+## Build on the laptop
 
 From the Foxy workspace:
 
 ```bash
-cd ~/autonomous-rc-drift/foxy/RPi4
+cd ~/autonomous-rc-drift/foxy/laptop
 source /opt/ros/foxy/setup.bash
 colcon build --symlink-install --packages-up-to dagger_sensor_subscriber
 source install/setup.bash
@@ -30,11 +30,11 @@ source install/setup.bash
 
 ## Run
 
-Start the existing camera, IMU and vehicle-sensor publishers first. Then, in another Raspberry Pi terminal:
+Start the existing sensor publishers on the Raspberry Pi. Then, on the laptop:
 
 ```bash
 source /opt/ros/foxy/setup.bash
-source ~/autonomous-rc-drift/foxy/RPi4/install/setup.bash
+source ~/autonomous-rc-drift/foxy/laptop/install/setup.bash
 ros2 run dagger_sensor_subscriber dagger_sensor_subscriber
 ```
 
