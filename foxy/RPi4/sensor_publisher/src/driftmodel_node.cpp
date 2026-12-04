@@ -2,8 +2,8 @@
 
 #include "rclcpp/rclcpp.hpp"
 
-#include "driver.hpp"
-#include "pubSensorData.hpp"
+#include "sensor_publisher/driver.hpp"
+#include "sensor_publisher/pubSensorData.hpp"
 
 int main(int argc, char ** argv)
 {

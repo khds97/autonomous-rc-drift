@@ -6,7 +6,7 @@
 #include <memory>
 #include <utility>
 
-#include "driver.hpp"
+#include "sensor_publisher/driver.hpp"
 
 #define TIRE 21
 

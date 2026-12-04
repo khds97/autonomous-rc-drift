@@ -5,7 +5,7 @@
 #include <stdexcept>
 #include <utility>
 
-#include "pubSensorData.hpp"
+#include "sensor_publisher/pubSensorData.hpp"
 
 pubSensorData::pubSensorData(std::shared_ptr<driver> driver)
 : rclcpp::Node("driftmodel_node"), driver_(std::move(driver))
