@@ -53,6 +53,14 @@ void AsyncWriter::stop()
   condition_.notify_all();
   if (worker_.joinable()) worker_.join();
   session_writer_.close();
+  if (!session_writer_.good()) {
+    {
+      std::lock_guard<std::mutex> lock(error_mutex_);
+      if (error_.empty()) error_ = session_writer_.error().empty() ?
+        "Session data files failed while closing" : session_writer_.error();
+    }
+    failed_.store(true);
+  }
 }
 
 bool AsyncWriter::writeOne()
