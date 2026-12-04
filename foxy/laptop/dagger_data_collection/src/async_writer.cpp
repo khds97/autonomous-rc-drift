@@ -80,12 +80,12 @@ void AsyncWriter::run()
         failed_.store(true);
         break;
       }
+      did_work = true;
       if (fixed_queue_.empty() && rotating_queue_.empty() &&
         imu_queue_.empty() && sensors_queue_.empty())
       {
         break;
       }
-      did_work = true;
     }
 
     if (failed_.load()) break;
