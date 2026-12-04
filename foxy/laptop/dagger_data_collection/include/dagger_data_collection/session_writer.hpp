@@ -31,18 +31,14 @@ private:
   bool openFile(std::ofstream & stream, const std::string & path, std::ios::openmode mode);
   bool writeCamera(
     const CameraRecord & record, std::ofstream & data, std::ofstream & index,
-    uint64_t & offset);
+    uint64_t & offset, uint64_t & frame_index);
   bool writeError(const std::string & message);
 
   std::string error_;
-  std::ofstream fixed_data_;
-  std::ofstream fixed_index_;
-  std::ofstream rotating_data_;
-  std::ofstream rotating_index_;
-  std::ofstream imu_csv_;
-  std::ofstream sensors_csv_;
-  uint64_t fixed_offset_{0};
-  uint64_t rotating_offset_{0};
+  std::ofstream fixed_data_, fixed_index_, rotating_data_, rotating_index_;
+  std::ofstream imu_csv_, sensors_csv_;
+  uint64_t fixed_offset_{0}, rotating_offset_{0};
+  uint64_t fixed_frame_index_{0}, rotating_frame_index_{0};
   bool closed_{false};
 };
 
