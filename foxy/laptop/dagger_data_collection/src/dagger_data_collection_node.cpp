@@ -1,7 +1,10 @@
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "dagger_data_collection/async_writer.hpp"
 #include "driftmodel_msg/msg/sensors.hpp"
@@ -34,7 +37,7 @@ public:
         dagger_data_collection::CameraRecord record;
         record.timestamp = makeTimestamp(msg->header.stamp, receive_ns);
         record.message = msg;
-        if (!writer_->enqueueFixedCamera(std::move(record))) ++enqueue_rejected_fixed_;
+        writer_->enqueueFixedCamera(std::move(record));
       });
 
     rotating_sub_ = create_subscription<sensor_msgs::msg::CompressedImage>(
@@ -45,7 +48,7 @@ public:
         dagger_data_collection::CameraRecord record;
         record.timestamp = makeTimestamp(msg->header.stamp, receive_ns);
         record.message = msg;
-        if (!writer_->enqueueRotatingCamera(std::move(record))) ++enqueue_rejected_rotating_;
+        writer_->enqueueRotatingCamera(std::move(record));
       });
 
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
@@ -59,7 +62,7 @@ public:
           msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z};
         record.angular_velocity = {
           msg->angular_velocity.x, msg->angular_velocity.y, msg->angular_velocity.z};
-        if (!writer_->enqueueImu(std::move(record))) ++enqueue_rejected_imu_;
+        writer_->enqueueImu(std::move(record));
       });
 
     sensors_sub_ = create_subscription<driftmodel_msg::msg::Sensors>(
@@ -76,7 +79,7 @@ public:
         record.rl_speed = msg->rl_speed;
         record.rr_speed = msg->rr_speed;
         record.current = msg->current;
-        if (!writer_->enqueueSensors(std::move(record))) ++enqueue_rejected_sensors_;
+        writer_->enqueueSensors(std::move(record));
       });
 
     report_timer_ = create_wall_timer(
@@ -133,10 +136,10 @@ private:
       (sensors_.count - prev_sensors_) / elapsed,
       writer_->fixedQueueSize(), writer_->rotatingQueueSize(),
       writer_->imuQueueSize(), writer_->sensorsQueueSize(),
-      static_cast<unsigned long>(writer_->fixedDropped() + enqueue_rejected_fixed_),
-      static_cast<unsigned long>(writer_->rotatingDropped() + enqueue_rejected_rotating_),
-      static_cast<unsigned long>(writer_->imuDropped() + enqueue_rejected_imu_),
-      static_cast<unsigned long>(writer_->sensorsDropped() + enqueue_rejected_sensors_));
+      static_cast<unsigned long>(writer_->fixedDropped()),
+      static_cast<unsigned long>(writer_->rotatingDropped()),
+      static_cast<unsigned long>(writer_->imuDropped()),
+      static_cast<unsigned long>(writer_->sensorsDropped()));
 
     prev_fixed_ = fixed_.count; prev_rotating_ = rotating_.count;
     prev_imu_ = imu_.count; prev_sensors_ = sensors_.count;
@@ -146,8 +149,6 @@ private:
   std::unique_ptr<dagger_data_collection::AsyncWriter> writer_;
   StreamStats fixed_, rotating_, imu_, sensors_;
   uint64_t prev_fixed_{0}, prev_rotating_{0}, prev_imu_{0}, prev_sensors_{0};
-  uint64_t enqueue_rejected_fixed_{0}, enqueue_rejected_rotating_{0};
-  uint64_t enqueue_rejected_imu_{0}, enqueue_rejected_sensors_{0};
   std::chrono::steady_clock::time_point last_report_time_;
 
   rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr fixed_sub_;
