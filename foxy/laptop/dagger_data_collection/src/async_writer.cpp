@@ -57,13 +57,24 @@ void AsyncWriter::stop()
 
 bool AsyncWriter::writeOne()
 {
-  CameraRecord camera;
-  if (fixed_queue_.tryPop(camera)) return session_writer_.writeFixedCamera(camera);
-  if (rotating_queue_.tryPop(camera)) return session_writer_.writeRotatingCamera(camera);
-  ImuRecord imu;
-  if (imu_queue_.tryPop(imu)) return session_writer_.writeImu(imu);
-  SensorsRecord sensors;
-  if (sensors_queue_.tryPop(sensors)) return session_writer_.writeSensors(sensors);
+  for (std::size_t attempt = 0; attempt < 4; ++attempt) {
+    const std::size_t selected = next_queue_;
+    next_queue_ = (next_queue_ + 1) % 4;
+
+    if (selected == 0) {
+      CameraRecord record;
+      if (fixed_queue_.tryPop(record)) return session_writer_.writeFixedCamera(record);
+    } else if (selected == 1) {
+      CameraRecord record;
+      if (rotating_queue_.tryPop(record)) return session_writer_.writeRotatingCamera(record);
+    } else if (selected == 2) {
+      ImuRecord record;
+      if (imu_queue_.tryPop(record)) return session_writer_.writeImu(record);
+    } else {
+      SensorsRecord record;
+      if (sensors_queue_.tryPop(record)) return session_writer_.writeSensors(record);
+    }
+  }
   return true;
 }
 
@@ -72,6 +83,10 @@ void AsyncWriter::run()
   while (true) {
     bool did_work = false;
     for (int i = 0; i < 256; ++i) {
+      const bool queues_empty = fixed_queue_.empty() && rotating_queue_.empty() &&
+        imu_queue_.empty() && sensors_queue_.empty();
+      if (queues_empty) break;
+
       if (!writeOne()) {
         {
           std::lock_guard<std::mutex> lock(error_mutex_);
@@ -81,11 +96,6 @@ void AsyncWriter::run()
         break;
       }
       did_work = true;
-      if (fixed_queue_.empty() && rotating_queue_.empty() &&
-        imu_queue_.empty() && sensors_queue_.empty())
-      {
-        break;
-      }
     }
 
     if (failed_.load()) break;

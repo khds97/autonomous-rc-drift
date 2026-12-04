@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Receive STM32 expert controls and record every valid serial sample."""
+import time
+import rclpy
+from rclpy.node import Node
+from expert_recorder import ExpertRecorder
+from usb_receiver import USBReceiver
+
+class InterfaceNode(Node):
+    def __init__(self):
+        super().__init__('rc_interface')
+        self.declare_parameter('serial_port', '/dev/ACMSTM32')
+        self.declare_parameter('baudrate', 115200)
+        self.declare_parameter('session_dir', '')
+        self.declare_parameter('session_id', 'session_test')
+        self.declare_parameter('start_time_ns', 0)
+        port = self.get_parameter('serial_port').value
+        session_dir = self.get_parameter('session_dir').value
+        if not session_dir:
+            raise RuntimeError('session_dir parameter is required')
+        self.usb = USBReceiver(port=port, baudrate=int(self.get_parameter('baudrate').value))
+        try:
+            self.recorder = ExpertRecorder(session_dir)
+        except Exception:
+            self.usb.close()
+            raise
+        self._stopped = False
+        self.timer = self.create_timer(0.001, self._poll_serial)
+        self.get_logger().info('Recording expert controls for %s from %s' %
+                               (self.get_parameter('session_id').value, port))
+
+    def _poll_serial(self):
+        try:
+            records = self.usb.receive_all_data()
+        except Exception as exc:
+            self.get_logger().fatal('STM32 serial receive failed: %s' % exc)
+            self.timer.cancel()
+            rclpy.shutdown()
+            return
+        receive_ns = time.time_ns()
+        for steer, mode_flag, throttle, punishment_flag in records:
+            self.recorder.record(receive_ns, steer, throttle, mode_flag, punishment_flag)
+
+    def destroy_node(self):
+        if not self._stopped:
+            self._stopped = True
+            self.timer.cancel()
+            self.usb.close()
+            self.recorder.stop()
+            if self.recorder.error:
+                self.get_logger().error('Expert recorder failed: %s' % self.recorder.error)
+        super().destroy_node()
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = None
+    try:
+        node = InterfaceNode()
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if node is not None:
+            node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+if __name__ == '__main__':
+    main()

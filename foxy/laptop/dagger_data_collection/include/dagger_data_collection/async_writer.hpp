@@ -52,6 +52,7 @@ private:
 
   SessionWriter session_writer_;
   std::thread worker_;
+  std::size_t next_queue_{0};
   mutable std::mutex wait_mutex_;
   std::condition_variable condition_;
   std::atomic<bool> stopping_{false};

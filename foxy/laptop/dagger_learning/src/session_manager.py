@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Start and stop all DAgger recorders as one shared session."""
+
+import argparse
+from datetime import datetime
+import json
+import os
+import signal
+import subprocess
+import time
+
+
+def yaml_string(value):
+    return json.dumps(str(value))
+
+
+def write_metadata(path, values):
+    temporary = path + '.tmp'
+    with open(temporary, 'w') as out:
+        out.write('session_id: {}\n'.format(yaml_string(values['session_id'])))
+        out.write('session_dir: {}\n'.format(yaml_string(values['session_dir'])))
+        out.write('status: {}\n'.format(values['status']))
+        out.write('start_time: {}\n'.format(yaml_string(values['start_time'])))
+        out.write('start_time_ns: {}\n'.format(values['start_time_ns']))
+        if values.get('end_time'):
+            out.write('end_time: {}\n'.format(yaml_string(values['end_time'])))
+            out.write('end_time_ns: {}\n'.format(values['end_time_ns']))
+        out.write('serial_port: {}\n'.format(yaml_string(values['serial_port'])))
+        out.write('recorders:\n')
+        for name in ('sensor', 'expert'):
+            code = values.get(name + '_exit_code')
+            out.write('  {}:\n'.format(name))
+            out.write('    exit_code: {}\n'.format('null' if code is None else code))
+        out.write('topics:\n')
+        for topic in (
+            '/camera/fixed/image_raw/compressed',
+            '/camera/rotating/image_raw/compressed',
+            '/imu/data_raw',
+            '/sensors'):
+            out.write('  - {}\n'.format(yaml_string(topic)))
+    os.replace(temporary, path)
+
+
+def signal_process(process, sig):
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, sig)
+    except ProcessLookupError:
+        pass
+
+
+def stop_processes(processes):
+    for process in processes.values():
+        signal_process(process, signal.SIGINT)
+
+    for process in processes.values():
+        if process.poll() is None:
+            try:
+                process.wait(timeout=15.0)
+            except subprocess.TimeoutExpired:
+                signal_process(process, signal.SIGTERM)
+                try:
+                    process.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    signal_process(process, signal.SIGKILL)
+                    process.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--output-dir', default='dagger_data')
+    parser.add_argument('--serial-port', default='/dev/ACMSTM32')
+    args = parser.parse_args()
+
+    start_ns = time.time_ns()
+    start_iso = datetime.fromtimestamp(start_ns / 1e9).astimezone().isoformat()
+    session_id = datetime.fromtimestamp(start_ns / 1e9).strftime(
+        'session_%Y%m%d_%H%M%S_%f')
+    session_dir = os.path.abspath(os.path.join(args.output_dir, session_id))
+    os.makedirs(session_dir, exist_ok=False)
+
+    metadata = {
+        'session_id': session_id,
+        'session_dir': session_dir,
+        'status': 'starting',
+        'start_time': start_iso,
+        'start_time_ns': start_ns,
+        'serial_port': args.serial_port,
+        'sensor_exit_code': None,
+        'expert_exit_code': None,
+    }
+    metadata_path = os.path.join(session_dir, 'metadata.yaml')
+    write_metadata(metadata_path, metadata)
+
+    common = [
+        '--ros-args',
+        '-p', 'session_dir:=' + session_dir,
+        '-p', 'session_id:=' + session_id,
+        '-p', 'start_time_ns:=' + str(start_ns),
+    ]
+    commands = {
+        'sensor': [
+            'ros2', 'run', 'dagger_data_collection',
+            'dagger_data_collection_node'] + common,
+        'expert': [
+            'ros2', 'run', 'rc_interface', 'interface_node.py',
+            '--ros-args',
+            '-p', 'session_dir:=' + session_dir,
+            '-p', 'session_id:=' + session_id,
+            '-p', 'start_time_ns:=' + str(start_ns),
+            '-p', 'serial_port:=' + args.serial_port,
+        ],
+    }
+
+    processes = {}
+    failed = False
+    user_stopped = False
+    try:
+        for name, command in commands.items():
+            processes[name] = subprocess.Popen(command, start_new_session=True)
+        metadata['status'] = 'recording'
+        write_metadata(metadata_path, metadata)
+
+        while True:
+            exited = [(name, proc.returncode) for name, proc in processes.items()
+                      if proc.poll() is not None]
+            if exited:
+                failed = True
+                print('Recorder exited unexpectedly: {}'.format(exited), flush=True)
+                break
+            time.sleep(0.2)
+    except KeyboardInterrupt:
+        user_stopped = True
+    except Exception as exc:
+        failed = True
+        print('Could not start DAgger recorders: {}'.format(exc), flush=True)
+    finally:
+        stop_processes(processes)
+        for name, process in processes.items():
+            metadata[name + '_exit_code'] = process.returncode
+        metadata['end_time_ns'] = time.time_ns()
+        metadata['end_time'] = datetime.fromtimestamp(
+            metadata['end_time_ns'] / 1e9).astimezone().isoformat()
+
+        graceful_codes = (0, -signal.SIGINT, 128 + signal.SIGINT)
+        all_started = len(processes) == 2
+        all_graceful = all_started and all(
+            metadata[name + '_exit_code'] in graceful_codes
+            for name in ('sensor', 'expert'))
+        metadata['status'] = (
+            'completed' if user_stopped and not failed and all_graceful else 'failed')
+        write_metadata(metadata_path, metadata)
+
+    print('Session {}: {}'.format(session_id, metadata['status']), flush=True)
+    print('Saved to {}'.format(session_dir), flush=True)
+    return 0 if metadata['status'] == 'completed' else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

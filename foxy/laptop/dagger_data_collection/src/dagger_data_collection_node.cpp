@@ -1,6 +1,8 @@
 #include <chrono>
 #include <cstdint>
+#include <fstream>
 #include <functional>
+#include <iomanip>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -19,9 +21,11 @@ public:
   : Node("dagger_data_collection"),
     last_report_time_(std::chrono::steady_clock::now())
   {
-    const std::string session_dir =
-      declare_parameter<std::string>("session_dir", "dagger_data/session_test");
-    writer_ = std::make_unique<dagger_data_collection::AsyncWriter>(session_dir);
+    session_dir_ = declare_parameter<std::string>("session_dir", "dagger_data/session_test");
+    session_id_ = declare_parameter<std::string>("session_id", "session_test");
+    start_time_ns_ = declare_parameter<int64_t>("start_time_ns", 0);
+
+    writer_ = std::make_unique<dagger_data_collection::AsyncWriter>(session_dir_);
     if (!writer_->good()) {
       throw std::runtime_error("Failed to initialize data writer: " + writer_->error());
     }
@@ -85,12 +89,16 @@ public:
     report_timer_ = create_wall_timer(
       std::chrono::seconds(1), std::bind(&DaggerDataCollectionNode::reportRates, this));
 
-    RCLCPP_INFO(get_logger(), "Recording session: %s", session_dir.c_str());
+    RCLCPP_INFO(get_logger(), "Recording session %s: %s",
+      session_id_.c_str(), session_dir_.c_str());
   }
 
   ~DaggerDataCollectionNode() override
   {
-    if (writer_) writer_->stop();
+    if (writer_) {
+      writer_->stop();
+      writeStats();
+    }
   }
 
 private:
@@ -120,6 +128,36 @@ private:
     stats.has_stamp = true;
   }
 
+  void writeStats()
+  {
+    std::ofstream out(session_dir_ + "/sensor_data/stats.yaml", std::ios::out | std::ios::trunc);
+    if (!out.is_open()) {
+      RCLCPP_ERROR(get_logger(), "Could not write sensor_data/stats.yaml");
+      return;
+    }
+    out << "session_id: " << std::quoted(session_id_) << '\n'
+        << "start_time_ns: " << start_time_ns_ << '\n'
+        << "status: " << (writer_->good() ? "completed" : "failed") << '\n'
+        << "writer_error: " << std::quoted(writer_->error()) << '\n'
+        << "streams:\n"
+        << "  fixed_camera:\n"
+        << "    received: " << fixed_.count << '\n'
+        << "    non_increasing_stamps: " << fixed_.non_increasing_stamps << '\n'
+        << "    queue_dropped: " << writer_->fixedDropped() << '\n'
+        << "  rotating_camera:\n"
+        << "    received: " << rotating_.count << '\n'
+        << "    non_increasing_stamps: " << rotating_.non_increasing_stamps << '\n'
+        << "    queue_dropped: " << writer_->rotatingDropped() << '\n'
+        << "  imu:\n"
+        << "    received: " << imu_.count << '\n'
+        << "    non_increasing_stamps: " << imu_.non_increasing_stamps << '\n'
+        << "    queue_dropped: " << writer_->imuDropped() << '\n'
+        << "  sensors:\n"
+        << "    received: " << sensors_.count << '\n'
+        << "    non_increasing_stamps: " << sensors_.non_increasing_stamps << '\n'
+        << "    queue_dropped: " << writer_->sensorsDropped() << '\n';
+  }
+
   void reportRates()
   {
     const auto now = std::chrono::steady_clock::now();
@@ -129,7 +167,8 @@ private:
     RCLCPP_INFO(get_logger(),
       "RX Hz fixed=%.1f rotating=%.1f imu=%.1f sensors=%.1f | "
       "queue fixed=%zu rotating=%zu imu=%zu sensors=%zu | "
-      "dropped fixed=%lu rotating=%lu imu=%lu sensors=%lu",
+      "dropped fixed=%lu rotating=%lu imu=%lu sensors=%lu | "
+      "non_increasing_stamp fixed=%lu rotating=%lu imu=%lu sensors=%lu",
       (fixed_.count - prev_fixed_) / elapsed,
       (rotating_.count - prev_rotating_) / elapsed,
       (imu_.count - prev_imu_) / elapsed,
@@ -139,13 +178,20 @@ private:
       static_cast<unsigned long>(writer_->fixedDropped()),
       static_cast<unsigned long>(writer_->rotatingDropped()),
       static_cast<unsigned long>(writer_->imuDropped()),
-      static_cast<unsigned long>(writer_->sensorsDropped()));
+      static_cast<unsigned long>(writer_->sensorsDropped()),
+      static_cast<unsigned long>(fixed_.non_increasing_stamps),
+      static_cast<unsigned long>(rotating_.non_increasing_stamps),
+      static_cast<unsigned long>(imu_.non_increasing_stamps),
+      static_cast<unsigned long>(sensors_.non_increasing_stamps));
 
     prev_fixed_ = fixed_.count; prev_rotating_ = rotating_.count;
     prev_imu_ = imu_.count; prev_sensors_ = sensors_.count;
     last_report_time_ = now;
   }
 
+  std::string session_dir_;
+  std::string session_id_;
+  int64_t start_time_ns_{0};
   std::unique_ptr<dagger_data_collection::AsyncWriter> writer_;
   StreamStats fixed_, rotating_, imu_, sensors_;
   uint64_t prev_fixed_{0}, prev_rotating_{0}, prev_imu_{0}, prev_sensors_{0};
