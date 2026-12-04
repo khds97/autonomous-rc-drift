@@ -152,12 +152,34 @@ bool SessionWriter::writeSensors(const SensorsRecord & r)
 void SessionWriter::close()
 {
   if (closed_) return;
-  fixed_data_.flush(); fixed_index_.flush();
-  rotating_data_.flush(); rotating_index_.flush();
-  imu_csv_.flush(); sensors_csv_.flush();
-  fixed_data_.close(); fixed_index_.close();
-  rotating_data_.close(); rotating_index_.close();
-  imu_csv_.close(); sensors_csv_.close();
+
+  fixed_data_.flush();
+  fixed_index_.flush();
+  rotating_data_.flush();
+  rotating_index_.flush();
+  imu_csv_.flush();
+  sensors_csv_.flush();
+
+  if (!fixed_data_.good() || !fixed_index_.good() ||
+    !rotating_data_.good() || !rotating_index_.good() ||
+    !imu_csv_.good() || !sensors_csv_.good())
+  {
+    writeError("Failed to flush one or more session data files");
+  }
+
+  fixed_data_.close();
+  fixed_index_.close();
+  rotating_data_.close();
+  rotating_index_.close();
+  imu_csv_.close();
+  sensors_csv_.close();
+
+  if (fixed_data_.fail() || fixed_index_.fail() ||
+    rotating_data_.fail() || rotating_index_.fail() ||
+    imu_csv_.fail() || sensors_csv_.fail())
+  {
+    writeError("Failed to close one or more session data files");
+  }
   closed_ = true;
 }
 

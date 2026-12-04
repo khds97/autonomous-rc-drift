@@ -31,6 +31,8 @@ def write_metadata(path, values):
             code = values.get(name + '_exit_code')
             out.write('  {}:\n'.format(name))
             out.write('    exit_code: {}\n'.format('null' if code is None else code))
+            out.write('    writer_status: {}\n'.format(
+                values.get(name + '_writer_status', 'unknown')))
         out.write('topics:\n')
         for topic in (
             '/camera/fixed/image_raw/compressed',
@@ -67,6 +69,17 @@ def stop_processes(processes):
                     process.wait()
 
 
+def read_writer_status(path):
+    try:
+        with open(path, 'r') as source:
+            for line in source:
+                if line.startswith('status:'):
+                    return line.split(':', 1)[1].strip()
+    except OSError:
+        return 'missing'
+    return 'missing'
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output-dir', default='dagger_data')
@@ -89,6 +102,8 @@ def main():
         'serial_port': args.serial_port,
         'sensor_exit_code': None,
         'expert_exit_code': None,
+        'sensor_writer_status': 'unknown',
+        'expert_writer_status': 'unknown',
     }
     metadata_path = os.path.join(session_dir, 'metadata.yaml')
     write_metadata(metadata_path, metadata)
@@ -139,6 +154,23 @@ def main():
         stop_processes(processes)
         for name, process in processes.items():
             metadata[name + '_exit_code'] = process.returncode
+
+        # Each recorder writes its own final status only after its queues are drained
+        # and files are closed. Do not mark the shared session complete before both exist.
+        writer_status_paths = {
+            'sensor': os.path.join(session_dir, 'sensor_data', 'stats.yaml'),
+            'expert': os.path.join(session_dir, 'expert_data', 'stats.yaml'),
+        }
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            statuses = {name: read_writer_status(path)
+                        for name, path in writer_status_paths.items()}
+            if all(status != 'missing' for status in statuses.values()):
+                break
+            time.sleep(0.1)
+        for name, path in writer_status_paths.items():
+            metadata[name + '_writer_status'] = read_writer_status(path)
+
         metadata['end_time_ns'] = time.time_ns()
         metadata['end_time'] = datetime.fromtimestamp(
             metadata['end_time_ns'] / 1e9).astimezone().isoformat()
@@ -148,8 +180,12 @@ def main():
         all_graceful = all_started and all(
             metadata[name + '_exit_code'] in graceful_codes
             for name in ('sensor', 'expert'))
+        both_writers_ok = all(
+            metadata[name + '_writer_status'] == 'completed'
+            for name in ('sensor', 'expert'))
         metadata['status'] = (
-            'completed' if user_stopped and not failed and all_graceful else 'failed')
+            'completed' if user_stopped and not failed and all_graceful and both_writers_ok
+            else 'failed')
         write_metadata(metadata_path, metadata)
 
     print('Session {}: {}'.format(session_id, metadata['status']), flush=True)
