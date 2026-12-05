@@ -49,9 +49,15 @@
   */
 
 /* USER CODE BEGIN PRIVATE_TYPES */
-extern uint8_t buffer[32];
-extern float steer;
-extern float throttle;
+/* Receive ring buffer. The USB interrupt only copies the received bytes into it; the main loop reads
+   them with CDC_Rx_Read() and does the parsing. */
+#define RX_RING_SIZE 128U                 /* must be a power of two */
+#define RX_RING_MASK (RX_RING_SIZE - 1U)
+
+static volatile uint8_t  rx_ring[RX_RING_SIZE];
+static volatile uint32_t rx_head;         /* written by the USB interrupt only */
+static volatile uint32_t rx_tail;         /* written by the main loop only */
+static volatile uint32_t rx_overflow;     /* number of bytes dropped because the ring was full */
 /* USER CODE END PRIVATE_TYPES */
 
 /**
@@ -263,15 +269,24 @@ static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
 {
   /* USER CODE BEGIN 6 */
 
+  /* Only copy the bytes here. Float parsing uses newlib (malloc inside), which must not run in an
+     interrupt while the main loop may be inside snprintf. */
+  uint32_t len = *Len;
+  for (uint32_t i = 0; i < len; i++)
+  {
+    uint32_t next = (rx_head + 1U) & RX_RING_MASK;
+    if (next == rx_tail)
+    {
+      rx_overflow++;        /* ring is full: drop the rest of this packet */
+      break;
+    }
+    rx_ring[rx_head] = Buf[i];
+    rx_head = next;
+  }
+
+  /* Arm the endpoint again only after the copy, so the next packet cannot overwrite Buf meanwhile. */
   USBD_CDC_SetRxBuffer(&hUsbDeviceFS, &Buf[0]);
   USBD_CDC_ReceivePacket(&hUsbDeviceFS);
-  uint8_t len = (uint8_t) *Len;
-  memset (buffer, '\0', 32);
-  memcpy (buffer, Buf, len);
-
-  sscanf((char*)buffer, "%f\n%f\n", &steer, &throttle);
-
-  memset (buffer, '\0', len);
   return (USBD_OK);
   /* USER CODE END 6 */
 }
@@ -325,6 +340,25 @@ static int8_t CDC_TransmitCplt_FS(uint8_t *Buf, uint32_t *Len, uint8_t epnum)
 }
 
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_IMPLEMENTATION */
+
+/* Takes one received byte out of the ring buffer. Returns 1 if a byte was read, 0 if the ring is empty.
+   Call it from the main loop only. */
+int CDC_Rx_Read(uint8_t *byte)
+{
+  if (rx_tail == rx_head)
+  {
+    return 0;
+  }
+  *byte = rx_ring[rx_tail];
+  rx_tail = (rx_tail + 1U) & RX_RING_MASK;
+  return 1;
+}
+
+/* Number of received bytes that were dropped because the ring buffer was full. */
+uint32_t CDC_Rx_OverflowCount(void)
+{
+  return rx_overflow;
+}
 
 /* USER CODE END PRIVATE_FUNCTIONS_IMPLEMENTATION */
 

@@ -27,7 +27,10 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "usbd_cdc.h"
+#include "usbd_cdc_if.h"
 #include "string.h"
+#include "stdio.h"
+#include "stdlib.h"
 #include "MCP4725.h"
 /* USER CODE END Includes */
 
@@ -38,7 +41,17 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+/* Level of the PA2 mode switch while the laptop drives the car. With the pull-up, a released switch is high. */
+#define MODE_LAPTOP_LEVEL     GPIO_PIN_SET
+/* Level of the PA1 punishment switch while a punishment is given. */
+#define PUNISH_ACTIVE_LEVEL   GPIO_PIN_RESET
 
+#define DAC_VOLT_MAX          3.3f
+#define STEER_NEUTRAL_V       1.525f   /* used until the first laptop command arrives */
+#define THROTTLE_NEUTRAL_V    1.815f
+
+#define CMD_LINE_MAX          32U
+#define CMD_PAIR_TIMEOUT_MS   50U      /* max gap between the two lines of one command */
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -52,13 +65,11 @@
 const int selectPinsA[3] = {GPIO_PIN_3, GPIO_PIN_4, GPIO_PIN_5};
 const int selectPinsB[3] = {GPIO_PIN_12, GPIO_PIN_13, GPIO_PIN_14};
 uint16_t adcval[2];
-uint8_t buffer[32];
-int mode_flag;
 int init_flag;
-volatile int punishment_flag;
-volatile int give_punishment_flag;
-float steer;
-float throttle;
+volatile int mode_flag;          /* PA2 switch: 0 = operator drives, 1 = laptop drives (also selects the mux) */
+volatile int punishment_flag;    /* PA1 switch: 1 while a punishment is given, reported only */
+float steer = STEER_NEUTRAL_V;      /* latest laptop command, written and read in the main loop only */
+float throttle = THROTTLE_NEUTRAL_V;
 float buffer_[2];
 /* USER CODE END PV */
 
@@ -83,31 +94,131 @@ void setVoltage(float voltage, MCP4725* _MCP4725){
 	MCP4725_setVoltage(&_MCP4725, voltage, MCP4725_FAST_MODE, MCP4725_POWER_DOWN_OFF);
 }
 
+/* Reads one float token and advances *p. Rejects NaN and values outside the DAC range. */
+static int parse_float_token(const char **p, float *out)
+{
+	char *end;
+	float v = strtof(*p, &end);
+
+	if(end == *p) return 0;
+	if(v != v || v < 0.0f || v > DAC_VOLT_MAX + 0.001f) return 0;
+
+	*out = v;
+	*p = end;
+	return 1;
+}
+
+/* Handles one complete line from the laptop. Accepted formats:
+   - two lines, "steer\n" then "throttle\n" (what the laptop sends now)
+   - one line, "steer throttle\n"
+   A pair is applied only when both values are valid, so the newest complete pair wins. */
+static void handle_command_line(const char *line)
+{
+	static float first_value;
+	static int have_first;
+	static uint32_t first_tick;
+
+	const char *p = line;
+	float a, b;
+
+	if(!parse_float_token(&p, &a)){
+		have_first = 0;
+		return;
+	}
+
+	while(*p == ' ' || *p == '\t') p++;
+
+	if(*p != '\0'){
+		/* second value on the same line */
+		if(parse_float_token(&p, &b)){
+			steer = a;
+			throttle = b;
+		}
+		have_first = 0;
+		return;
+	}
+
+	/* only one value on this line: first or second line of the two-line format */
+	uint32_t now = HAL_GetTick();
+	if(have_first && (now - first_tick) <= CMD_PAIR_TIMEOUT_MS){
+		steer = first_value;
+		throttle = a;
+		have_first = 0;
+	}
+	else{
+		first_value = a;
+		first_tick = now;
+		have_first = 1;
+	}
+}
+
+/* Takes the bytes that the USB interrupt stored in the ring buffer, splits them into lines and parses them.
+   Runs in the main loop, never in an interrupt. */
+static void process_usb_rx(void)
+{
+	static char line[CMD_LINE_MAX];
+	static uint32_t len;
+	static int discard;
+	static uint32_t last_overflow;
+	uint8_t c;
+
+	uint32_t overflow = CDC_Rx_OverflowCount();
+	if(overflow != last_overflow){
+		/* bytes were lost: drop the partial line so it cannot be parsed as a wrong number */
+		last_overflow = overflow;
+		len = 0;
+		discard = 1;
+	}
+
+	while(CDC_Rx_Read(&c)){
+		if(c == '\r') continue;
+
+		if(c == '\n'){
+			if(!discard && len > 0){
+				line[len] = '\0';
+				handle_command_line(line);
+			}
+			len = 0;
+			discard = 0;
+		}
+		else if(len < CMD_LINE_MAX - 1U){
+			line[len++] = (char) c;
+		}
+		else{
+			discard = 1;   /* line too long, ignore it up to the next newline */
+		}
+	}
+}
+
 void select_mode(){
 
 	char adc_readings[32] = "";
 
-	if(give_punishment_flag == 0){
+	/* One snapshot, so the mux and the report cannot disagree if a switch changes in between. */
+	int mode = mode_flag;
+	int punishment = punishment_flag;
+
+	process_usb_rx();
+
+	if(mode == 0){
+		/* operator drives: mux passes the sticks, report the stick voltages */
 		selectMuxPin(0);
 		buffer_[0] = adc_to_voltage(adcval[0]);
 		buffer_[1] = adc_to_voltage(adcval[1]);
 	}
-
-	if(give_punishment_flag == 1){
-
-		//steer = 0.7;
-		//throttle = 2.3;
+	else{
+		/* laptop drives: mux passes the DACs, report what the DACs output */
 		selectMuxPin(1);
 		MCP4725_setVoltage(&myMCP4725_s, steer, MCP4725_FAST_MODE, MCP4725_POWER_DOWN_OFF);
 		MCP4725_setVoltage(&myMCP4725_t, throttle, MCP4725_FAST_MODE, MCP4725_POWER_DOWN_OFF);
 
 		buffer_[0] = MCP4725_getVoltage(&myMCP4725_s);
 		buffer_[1] = MCP4725_getVoltage(&myMCP4725_t);
-	 }
+	}
 
-     snprintf(adc_readings, sizeof(adc_readings), "%f\t%d\t%f\t%d\n", buffer_[0], give_punishment_flag, buffer_[1], punishment_flag);
+	snprintf(adc_readings, sizeof(adc_readings), "%f\t%d\t%f\t%d\n", buffer_[0], mode, buffer_[1], punishment);
 
-     CDC_Transmit_FS((uint16_t*)adc_readings, strlen(adc_readings));
+	CDC_Transmit_FS((uint8_t*)adc_readings, strlen(adc_readings));
 }
 
 void selectMuxPin(int pin)
@@ -161,10 +272,14 @@ int main(void)
   MX_I2C3_Init();
   /* USER CODE BEGIN 2 */
 
-  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_3, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_6, GPIO_PIN_RESET);
   HAL_GPIO_WritePin(GPIOB, GPIO_PIN_15, GPIO_PIN_RESET);
 
   HAL_ADC_Start_DMA(&hadc1, &adcval, 2);
+
+  /* The EXTI callback only runs on edges, so read the switches once to start from their real position. */
+  mode_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_2) == MODE_LAPTOP_LEVEL) ? 1 : 0;
+  punishment_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1) == PUNISH_ACTIVE_LEVEL) ? 1 : 0;
 
   myMCP4725_s = MCP4725_init(&hi2c1, MCP4725A0_ADDR_A00, 3.30);
   myMCP4725_t = MCP4725_init(&hi2c3, MCP4725A0_ADDR_A00, 3.30);
@@ -239,8 +354,7 @@ void SystemClock_Config(void)
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
 	if(GPIO_Pin == GPIO_PIN_2){
-		if(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_2))mode_flag = 1;
-		else mode_flag = 0;
+		mode_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_2) == MODE_LAPTOP_LEVEL) ? 1 : 0;
 	}
 	if(GPIO_Pin == GPIO_PIN_0){
 		while(!HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0)){
@@ -248,18 +362,7 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 		}
 	}
 	if(GPIO_Pin == GPIO_PIN_1){
-		if(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1)){
-			if(give_punishment_flag == 1){
-				give_punishment_flag = 0;
-				punishment_flag  = 0;
-			}
-		}
-		else{
-			if(give_punishment_flag == 0){
-				give_punishment_flag = 1;
-				punishment_flag  = 1;
-			}
-		}
+		punishment_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1) == PUNISH_ACTIVE_LEVEL) ? 1 : 0;
 	}
 }
 /* USER CODE END 4 */
