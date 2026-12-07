@@ -1,14 +1,7 @@
 """Serial link to the STM32 board.
 
-RX (STM32 -> laptop):
-    seq\tstm_ms\tsteer_voltage\tmode\tthrottle_voltage\tpunishment\n
-
-TX (laptop -> STM32):
-    steer_voltage\n
-    throttle_voltage\n
-
-The STM32 accepts either two consecutive single-value lines or one
-space-separated pair. This implementation uses the two-line format.
+RX: seq, STM32 milliseconds, steering voltage, mode, throttle voltage, punishment.
+TX: steering voltage and throttle voltage as two consecutive lines.
 """
 import math
 import threading
@@ -20,23 +13,20 @@ from utils import (
     clamp,
     STEER_NEUTRAL,
     THROTTLE_NEUTRAL,
-    VOLT_MIN,
-    VOLT_MAX,
+    STEER_VOLT_MIN,
+    STEER_VOLT_MAX,
+    THROTTLE_VOLT_MIN,
+    THROTTLE_VOLT_MAX,
 )
 
 MAX_PENDING_BYTES = 4096
 
 
 def parse_line(line):
-    """Parse one complete six-field STM32 telemetry line.
-
-    Returns:
-        (seq, stm_ms, steer, mode, throttle, punishment), or None.
-    """
+    """Parse one complete six-field STM32 telemetry line."""
     parts = line.strip().split()
     if len(parts) != 6:
         return None
-
     try:
         seq = int(parts[0], 10)
         stm_ms = int(parts[1], 10)
@@ -53,15 +43,15 @@ def parse_line(line):
         return None
     if not (math.isfinite(steer) and math.isfinite(throttle)):
         return None
-    if not (VOLT_MIN <= steer <= VOLT_MAX and
-            VOLT_MIN <= throttle <= VOLT_MAX):
+    if not (STEER_VOLT_MIN <= steer <= STEER_VOLT_MAX):
         return None
-
+    if not (THROTTLE_VOLT_MIN <= throttle <= THROTTLE_VOLT_MAX):
+        return None
     return seq, stm_ms, steer, mode, throttle, punishment
 
 
 class LineBuffer:
-    """Accumulate arbitrary USB chunks and emit complete newline-delimited records."""
+    """Accumulate arbitrary USB chunks into complete newline-delimited records."""
 
     def __init__(self):
         self._pending = b''
@@ -70,12 +60,12 @@ class LineBuffer:
 
     def feed_all(self, data):
         self._pending += data
-        if len(self._pending) > MAX_PENDING_BYTES and b'\n' not in self._pending:
+        if len(self._pending) > MAX_PENDING_BYTES and b'\\n' not in self._pending:
             self._pending = b''
             self.oversized_lines += 1
             return []
 
-        chunks = self._pending.split(b'\n')
+        chunks = self._pending.split(b'\\n')
         self._pending = chunks[-1]
         if len(self._pending) > MAX_PENDING_BYTES:
             self._pending = b''
@@ -83,7 +73,7 @@ class LineBuffer:
 
         records = []
         for raw in chunks[:-1]:
-            if raw.endswith(b'\r'):
+            if raw.endswith(b'\\r'):
                 raw = raw[:-1]
             try:
                 line = raw.decode('ascii')
@@ -125,13 +115,11 @@ class USBReceiver:
         )
 
     def receive_all_data(self):
-        """Return all complete valid telemetry records currently available."""
+        """Return every complete valid telemetry record currently buffered."""
         waiting = self._serial.in_waiting
         if waiting <= 0:
             return []
-
-        data = self._serial.read(waiting)
-        records = self._buffer.feed_all(data)
+        records = self._buffer.feed_all(self._serial.read(waiting))
         if records:
             seq, stm_ms, steer, mode, throttle, punishment = records[-1]
             self.seq = seq
@@ -146,14 +134,13 @@ class USBReceiver:
         return records
 
     def receive_data(self):
-        """Backward-compatible boolean receive API."""
         return bool(self.receive_all_data())
 
     def transmit_data(self, steer, throttle):
-        """Send a complete steering/throttle pair using the STM32 two-line protocol."""
-        steer = clamp(steer)
-        throttle = clamp(throttle)
-        payload = '{:.6f}\n{:.6f}\n'.format(steer, throttle).encode('ascii')
+        """Clamp each DAC channel independently and send the two-line command."""
+        steer = clamp(steer, STEER_VOLT_MIN, STEER_VOLT_MAX)
+        throttle = clamp(throttle, THROTTLE_VOLT_MIN, THROTTLE_VOLT_MAX)
+        payload = '{:.6f}\\n{:.6f}\\n'.format(steer, throttle).encode('ascii')
         with self._write_lock:
             written = self._serial.write(payload)
             if written != len(payload):
