@@ -1,14 +1,16 @@
-"""Constants and helpers shared by the laptop-side scripts."""
+"""Constants and helpers shared by laptop-side control code."""
 
-# Voltage range accepted by the STM32 command interface.
-VOLT_MIN = 0.0
-VOLT_MAX = 3.3
+# Independent DAC limits for each STM32 output channel.
+STEER_VOLT_MIN = 0.0
+STEER_VOLT_MAX = 3.3
+THROTTLE_VOLT_MIN = 0.0
+THROTTLE_VOLT_MAX = 3.3
 
-# Neutral command: steering centered, throttle at rest.
-STEER_NEUTRAL = 1.525
-THROTTLE_NEUTRAL = 1.815
+# Must match the neutral values configured in STM32 main.c.
+STEER_NEUTRAL = 1.81
+THROTTLE_NEUTRAL = 1.52
 
 
-def clamp(value, low=VOLT_MIN, high=VOLT_MAX):
-    """Limit a value to [low, high]."""
+def clamp(value, low, high):
+    """Clamp one channel to its own voltage range."""
     return max(low, min(high, float(value)))
