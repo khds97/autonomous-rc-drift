@@ -53,7 +53,7 @@ The Raspberry Pi and the laptop exchange the ROS 2 topics over the network (Wi-F
 | `/sensors` | `driftmodel_msg/Sensors` (motor rpm, four wheel speeds, `tire_pwm`, current) | `driftmodel` | 60 Hz (configured) |
 | `/ctrl_val` | `driftmodel_msg/CtrlVal` (steering, throttle, mode, punishment) | `usb_receiver` | 100 Hz |
 
-`driftmodel_env` synchronizes the DAgger inputs available to that pipeline, including IMU data, `/sensors` and `/ctrl_val`, with an `ApproximateTimeSynchronizer` (0.1 s tolerance) and builds the state. OpenVINS odometry is not currently an input to this environment. The state is standardized with a scaler that is saved next to each model, and the predicted action is de-normalized before it is sent.
+The current laptop workflow records camera, IMU and vehicle telemetry through `dagger_data_collection`, and records STM32 steering/throttle telemetry through `rc_interface` into the same session. No `/ctrl_val` ROS topic is published.
 
 ## Verification
 
