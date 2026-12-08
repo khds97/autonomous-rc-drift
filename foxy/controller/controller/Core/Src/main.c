@@ -41,17 +41,27 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* Level of the PA2 mode switch while the laptop drives the car. With the pull-up, a released switch is high. */
-#define MODE_LAPTOP_LEVEL     GPIO_PIN_SET
-/* Level of the PA1 punishment switch while a punishment is given. */
-#define PUNISH_ACTIVE_LEVEL   GPIO_PIN_RESET
+/* Switch levels. PA1 has a pull-up, PA0 has a pull-down. PA2 is not used any more. */
+/* PA1 mode switch: this level means the laptop drives the car. */
+#define MODE_LAPTOP_LEVEL     GPIO_PIN_RESET
+/* PA0 laptop block switch: this level cuts the laptop off. An unconnected pin reads low (pull-down),
+   so a broken wire also gives the car to the operator. */
+#define BLOCK_ACTIVE_LEVEL    GPIO_PIN_RESET
 
 #define DAC_VOLT_MAX          3.3f
-#define STEER_NEUTRAL_V       1.525f   /* used until the first laptop command arrives */
-#define THROTTLE_NEUTRAL_V    1.815f
+#define STEER_NEUTRAL_V       1.51f   /* used until the first laptop command arrives */
+#define THROTTLE_NEUTRAL_V    1.82f;
 
 #define CMD_LINE_MAX          32U
 #define CMD_PAIR_TIMEOUT_MS   50U      /* max gap between the two lines of one command */
+#define CMD_TIMEOUT_MS        200U     /* laptop mode outputs neutral if no command arrived for this long */
+
+/* Taking the car back from the laptop is the punishment. The report keeps the punishment field at 1
+   for this long after the takeover, so a single lost sample cannot hide it. */
+#define TAKEOVER_PULSE_MS     200U
+
+#define SAMPLE_PERIOD_MS      10U      /* report rate to the laptop: 100 Hz */
+#define TX_LINE_MAX           64U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -62,15 +72,24 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-const int selectPinsA[3] = {GPIO_PIN_3, GPIO_PIN_4, GPIO_PIN_5};
+const int selectPinsA[3] = {GPIO_PIN_6, GPIO_PIN_5, GPIO_PIN_4};
 const int selectPinsB[3] = {GPIO_PIN_12, GPIO_PIN_13, GPIO_PIN_14};
 uint16_t adcval[2];
 int init_flag;
-volatile int mode_flag;          /* PA2 switch: 0 = operator drives, 1 = laptop drives (also selects the mux) */
-volatile int punishment_flag;    /* PA1 switch: 1 while a punishment is given, reported only */
+volatile int mode_flag;          /* PA1 switch: 0 = operator drives, 1 = laptop drives (also selects the mux) */
+int punishment_flag;             /* 1 for TAKEOVER_PULSE_MS after the operator took the car back from the laptop */
+volatile int laptop_blocked_flag; /* PA0 switch: 1 = laptop is cut off, the operator drives whatever PA1 says */
 float steer = STEER_NEUTRAL_V;      /* latest laptop command, written and read in the main loop only */
 float throttle = THROTTLE_NEUTRAL_V;
-float buffer_[2];
+int cmd_valid;                      /* 1 after the first valid command */
+uint32_t last_cmd_tick;             /* HAL tick of the last applied command */
+
+/* The USB stack reads the transmit buffer after CDC_Transmit_FS has returned (in the USB interrupt),
+   so it must outlive the call: static, and only rewritten when the previous transfer is done. */
+static char tx_line[TX_LINE_MAX];
+uint32_t sample_seq;                /* counts every sample, sent or not, so the laptop can see gaps */
+uint32_t tx_skipped;                /* samples that could not be sent (USB busy or not configured) */
+uint32_t next_sample_tick;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -108,6 +127,14 @@ static int parse_float_token(const char **p, float *out)
 	return 1;
 }
 
+static void apply_command(float s, float t)
+{
+	steer = s;
+	throttle = t;
+	cmd_valid = 1;
+	last_cmd_tick = HAL_GetTick();
+}
+
 /* Handles one complete line from the laptop. Accepted formats:
    - two lines, "steer\n" then "throttle\n" (what the laptop sends now)
    - one line, "steer throttle\n"
@@ -131,8 +158,7 @@ static void handle_command_line(const char *line)
 	if(*p != '\0'){
 		/* second value on the same line */
 		if(parse_float_token(&p, &b)){
-			steer = a;
-			throttle = b;
+			apply_command(a, b);
 		}
 		have_first = 0;
 		return;
@@ -141,8 +167,7 @@ static void handle_command_line(const char *line)
 	/* only one value on this line: first or second line of the two-line format */
 	uint32_t now = HAL_GetTick();
 	if(have_first && (now - first_tick) <= CMD_PAIR_TIMEOUT_MS){
-		steer = first_value;
-		throttle = a;
+		apply_command(first_value, a);
 		have_first = 0;
 	}
 	else{
@@ -190,35 +215,91 @@ static void process_usb_rx(void)
 	}
 }
 
-void select_mode(){
+/* Builds one report line and sends it. One line per sample:
+   seq \t stm_ms \t steer(V) \t mode \t throttle(V) \t punishment \n
+   In operator mode the voltages are the stick readings, in laptop mode the DAC read-back.
+   The sample counter always advances, so a sample that cannot be sent shows up as a gap in seq. */
+static void send_sample(uint32_t now, int mode, int punishment)
+{
+	float v_steer, v_throttle;
+	uint32_t seq = sample_seq++;
 
-	char adc_readings[32] = "";
-
-	/* One snapshot, so the mux and the report cannot disagree if a switch changes in between. */
-	int mode = mode_flag;
-	int punishment = punishment_flag;
-
-	process_usb_rx();
+	if(!CDC_Tx_Ready()){
+		tx_skipped++;      /* previous transfer still in flight: tx_line must not be touched */
+		return;
+	}
 
 	if(mode == 0){
-		/* operator drives: mux passes the sticks, report the stick voltages */
-		selectMuxPin(0);
-		buffer_[0] = adc_to_voltage(adcval[0]);
-		buffer_[1] = adc_to_voltage(adcval[1]);
+		v_steer = adc_to_voltage(adcval[0]);
+		v_throttle = adc_to_voltage(adcval[1]);
 	}
 	else{
-		/* laptop drives: mux passes the DACs, report what the DACs output */
-		selectMuxPin(1);
-		MCP4725_setVoltage(&myMCP4725_s, steer, MCP4725_FAST_MODE, MCP4725_POWER_DOWN_OFF);
-		MCP4725_setVoltage(&myMCP4725_t, throttle, MCP4725_FAST_MODE, MCP4725_POWER_DOWN_OFF);
-
-		buffer_[0] = MCP4725_getVoltage(&myMCP4725_s);
-		buffer_[1] = MCP4725_getVoltage(&myMCP4725_t);
+		v_steer = MCP4725_getVoltage(&myMCP4725_s);
+		v_throttle = MCP4725_getVoltage(&myMCP4725_t);
 	}
 
-	snprintf(adc_readings, sizeof(adc_readings), "%f\t%d\t%f\t%d\n", buffer_[0], mode, buffer_[1], punishment);
+	int n = snprintf(tx_line, sizeof(tx_line), "%lu\t%lu\t%f\t%d\t%f\t%d\n",
+	                 (unsigned long) seq, (unsigned long) now, v_steer, mode, v_throttle, punishment);
+	if(n <= 0 || n >= (int) sizeof(tx_line)){
+		tx_skipped++;      /* never send a truncated line */
+		return;
+	}
 
-	CDC_Transmit_FS((uint8_t*)adc_readings, strlen(adc_readings));
+	if(CDC_Transmit_FS((uint8_t*) tx_line, (uint16_t) n) != USBD_OK){
+		tx_skipped++;
+	}
+}
+
+void select_mode(){
+
+	/* Parse first, then read the clock, so last_cmd_tick can never be newer than now. */
+	process_usb_rx();
+	uint32_t now = HAL_GetTick();
+
+	/* One snapshot, so the mux and the report cannot disagree if a switch changes in between. */
+	int blocked = laptop_blocked_flag;
+	int mode = blocked ? 0 : mode_flag;    /* the reported mode is who really drives */
+
+	/* A change from laptop to operator, by the PA1 switch or by the PA0 block, starts the punishment pulse. */
+	static int previous_mode;
+	static uint32_t punishment_until;
+	if(previous_mode == 1 && mode == 0){
+		punishment_flag = 1;
+		punishment_until = now + TAKEOVER_PULSE_MS;
+	}
+	else if(punishment_flag && (int32_t)(now - punishment_until) >= 0){
+		punishment_flag = 0;
+	}
+	previous_mode = mode;
+	int punishment = punishment_flag;
+
+	if(mode == 0){
+		/* operator drives: mux passes the sticks */
+		selectMuxPin(0);
+	}
+	else{
+		/* laptop drives: fall back to neutral if there is no command or it is too old */
+		float out_steer = steer;
+		float out_throttle = throttle;
+		if(!cmd_valid || (now - last_cmd_tick) > CMD_TIMEOUT_MS){
+			out_steer = STEER_NEUTRAL_V;
+			out_throttle = THROTTLE_NEUTRAL_V;
+		}
+
+		/* set the DACs before the mux selects them, so the car never sees a stale voltage */
+		MCP4725_setVoltage(&myMCP4725_s, out_steer, MCP4725_FAST_MODE, MCP4725_POWER_DOWN_OFF);
+		MCP4725_setVoltage(&myMCP4725_t, out_throttle, MCP4725_FAST_MODE, MCP4725_POWER_DOWN_OFF);
+		selectMuxPin(1);
+	}
+
+	/* Fixed report rate. The next time is advanced by the period (not now + period), so it does not drift. */
+	if((int32_t)(now - next_sample_tick) >= 0){
+		next_sample_tick += SAMPLE_PERIOD_MS;
+		if((int32_t)(now - next_sample_tick) >= 0){
+			next_sample_tick = now + SAMPLE_PERIOD_MS;   /* fell far behind: resynchronise */
+		}
+		send_sample(now, mode, punishment);
+	}
 }
 
 void selectMuxPin(int pin)
@@ -249,7 +330,7 @@ int main(void)
 
   /* MCU Configuration--------------------------------------------------------*/
 
-  /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
+  /* Reset of all peripherals and initializes the Flash interface and the Systick. */
   HAL_Init();
 
   /* USER CODE BEGIN Init */
@@ -272,17 +353,17 @@ int main(void)
   MX_I2C3_Init();
   /* USER CODE BEGIN 2 */
 
-  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_6, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_3, GPIO_PIN_RESET);
   HAL_GPIO_WritePin(GPIOB, GPIO_PIN_15, GPIO_PIN_RESET);
 
   HAL_ADC_Start_DMA(&hadc1, &adcval, 2);
 
   /* The EXTI callback only runs on edges, so read the switches once to start from their real position. */
-  mode_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_2) == MODE_LAPTOP_LEVEL) ? 1 : 0;
-  punishment_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1) == PUNISH_ACTIVE_LEVEL) ? 1 : 0;
+  laptop_blocked_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == BLOCK_ACTIVE_LEVEL) ? 1 : 0;
+  mode_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1) == MODE_LAPTOP_LEVEL) ? 1 : 0;
 
-  myMCP4725_s = MCP4725_init(&hi2c1, MCP4725A0_ADDR_A00, 3.30);
-  myMCP4725_t = MCP4725_init(&hi2c3, MCP4725A0_ADDR_A00, 3.30);
+  myMCP4725_s = MCP4725_init(&hi2c3, MCP4725A0_ADDR_A00, 3.30);
+  myMCP4725_t = MCP4725_init(&hi2c1, MCP4725A0_ADDR_A00, 3.30);
   		// Check the connection:
   if(MCP4725_isConnected(&myMCP4725_s) && MCP4725_isConnected(&myMCP4725_t)){
 		/* Print that the DAC is connected */
@@ -314,14 +395,11 @@ void SystemClock_Config(void)
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
 
-  /** Configure the main internal regulator output voltage
+  /** Initializes the system clock and bus clocks.
   */
   __HAL_RCC_PWR_CLK_ENABLE();
   __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE2);
 
-  /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
-  */
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
@@ -335,10 +413,8 @@ void SystemClock_Config(void)
     Error_Handler();
   }
 
-  /** Initializes the CPU, AHB and APB buses clocks
-  */
-  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
-                              |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
+  RCC_ClkInitTypeDef RCC_ClkInitStruct_unused = {0};
+  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK|RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
   RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
   RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
@@ -353,16 +429,12 @@ void SystemClock_Config(void)
 /* USER CODE BEGIN 4 */
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
-	if(GPIO_Pin == GPIO_PIN_2){
-		mode_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_2) == MODE_LAPTOP_LEVEL) ? 1 : 0;
-	}
+	/* The callback only stores the switch state. The main loop acts on it, so nothing waits in here. */
 	if(GPIO_Pin == GPIO_PIN_0){
-		while(!HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0)){
-			if(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0)) break;
-		}
+		laptop_blocked_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == BLOCK_ACTIVE_LEVEL) ? 1 : 0;
 	}
 	if(GPIO_Pin == GPIO_PIN_1){
-		punishment_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1) == PUNISH_ACTIVE_LEVEL) ? 1 : 0;
+		mode_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1) == MODE_LAPTOP_LEVEL) ? 1 : 0;
 	}
 }
 /* USER CODE END 4 */
@@ -384,17 +456,16 @@ void Error_Handler(void)
 
 #ifdef  USE_FULL_ASSERT
 /**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
+  * @brief  Reports the name of the source file and the source line number.
+  * @param  file: pointer to the source file
+  * @param  line: assert_param error line number
   * @retval None
   */
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
+  /* User can add his own implementation to report the file name and the source line number,
+     ex: printf("Wrong parameters: file %s, line %lu\r\n", file, line) */
   /* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */
