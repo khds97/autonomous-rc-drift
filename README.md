@@ -35,7 +35,6 @@ The repository contains development work across different ROS environments:
 | Vehicle sensor node (wheel speed, motor speed, current) | Unit-tested on a PC, not run on the car |
 | STM32 controller firmware (multiplexer, DACs, USB) | Source in this repository, not tested with the laptop |
 | State synchronization, preprocessing, training and DAgger loop | Tested on a PC with fake inputs |
-| OpenVINS visual-inertial odometry | Runs separately on the laptop using an externally maintained OpenVINS workspace; its CompressedImage subscriber was modified for this project. VIO output is not integrated into DAgger |
 | DAgger run on the car | Not done yet |
 
 ## System Architecture
@@ -51,7 +50,6 @@ The Raspberry Pi and the laptop exchange the ROS 2 topics over the network (Wi-F
 | `/camera/fixed/image_raw`, `/camera/rotating/image_raw` | `sensor_msgs/Image` (mono8, 640 x 480) | `sensor_publisher` | 30 FPS per camera (configured) |
 | `/imu/data_raw`, `/imu/data_calibrated` | `sensor_msgs/Imu` | `sensor_publisher` | 208 Hz configured, about 221 Hz measured |
 | `/sensors` | `driftmodel_msg/Sensors` (motor rpm, four wheel speeds, `tire_pwm`, current) | `driftmodel` | 60 Hz (configured) |
-| `/ctrl_val` | `driftmodel_msg/CtrlVal` (steering, throttle, mode, punishment) | `usb_receiver` | 100 Hz |
 
 The current laptop workflow records camera, IMU and vehicle telemetry through `dagger_data_collection`, and records STM32 steering/throttle telemetry through `rc_interface` into the same session. No `/ctrl_val` ROS topic is published.
 
