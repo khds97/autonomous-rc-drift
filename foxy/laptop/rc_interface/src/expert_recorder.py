@@ -76,11 +76,11 @@ class ExpertRecorder:
 
     def _write_stats(self):
         with open(os.path.join(self._directory, 'stats.yaml'), 'w') as out:
-            out.write('status: {}\\n'.format('failed' if self._error else 'completed'))
-            out.write('recorded: {}\\n'.format(self._count))
-            out.write('queue_dropped: {}\\n'.format(self._dropped))
-            out.write('queue_remaining: {}\\n'.format(self._queue.qsize()))
-            out.write('writer_error: {}\\n'.format(json.dumps(self._error)))
+            out.write('status: {}\n'.format('failed' if self._error else 'completed'))
+            out.write('recorded: {}\n'.format(self._count))
+            out.write('queue_dropped: {}\n'.format(self._dropped))
+            out.write('queue_remaining: {}\n'.format(self._queue.qsize()))
+            out.write('writer_error: {}\n'.format(json.dumps(self._error)))
 
     @property
     def error(self):
