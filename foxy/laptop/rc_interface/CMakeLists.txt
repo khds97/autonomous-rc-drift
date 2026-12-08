@@ -8,7 +8,7 @@ install(PROGRAMS
   DESTINATION lib/${PROJECT_NAME}
 )
 
-# Reuse the existing STM32 serial protocol implementation and voltage helpers.
+# Install the self-contained STM32 serial protocol implementation.
 install(FILES
   src/expert_recorder.py
   ../driftmodel/src/usb_receiver.py
