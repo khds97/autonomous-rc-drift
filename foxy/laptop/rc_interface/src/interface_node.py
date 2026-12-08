@@ -38,7 +38,7 @@ class InterfaceNode(Node):
         self.timer = self.create_timer(0.001, self._poll_serial)
         ready_path = os.path.join(session_dir, 'expert_data', 'READY')
         with open(ready_path, 'x') as ready:
-            ready.write('ready\\n')
+            ready.write('ready\n')
         self.get_logger().info(
             'STM32 recorder ready; waiting for shared START signal'
         )
