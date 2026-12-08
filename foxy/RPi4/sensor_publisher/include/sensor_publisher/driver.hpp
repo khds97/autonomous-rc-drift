@@ -9,9 +9,9 @@
 #include <thread>
 #include <vector>
 
-#include "ADS1115.h"
-#include "pwm.hpp"
-#include "wheelSpeed.hpp"
+#include "sensor_publisher/ADS1115.h"
+#include "sensor_publisher/pwm.hpp"
+#include "sensor_publisher/wheelSpeed.hpp"
 
 class driver
 {

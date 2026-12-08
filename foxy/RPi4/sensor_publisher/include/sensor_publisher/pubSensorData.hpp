@@ -5,7 +5,7 @@
 
 #include "rclcpp/rclcpp.hpp"
 #include "driftmodel_msg/msg/sensors.hpp"
-#include "driver.hpp"
+#include "sensor_publisher/driver.hpp"
 
 class pubSensorData : public rclcpp::Node
 {

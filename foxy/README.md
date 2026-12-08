@@ -1,6 +1,6 @@
 # Autonomous RC Drift Car - ROS 2 Foxy
 
-ROS 2 Foxy implementation of the 1/10-scale autonomous RC drift car. This branch contains the Raspberry Pi and laptop ROS 2 packages, along with the STM32 controller firmware retained from the earlier setup. The ROS 2 software was adapted from the Noetic prototype, and several issues identified in the prototype were corrected. OpenVINS is maintained separately and is not part of this repository.
+ROS 2 Foxy implementation of the 1/10-scale autonomous RC drift car. This branch contains the Raspberry Pi and laptop ROS 2 packages, along with the STM32 controller firmware retained from the earlier setup. The ROS 2 software was adapted from the Noetic prototype, and several issues identified in the prototype were corrected. OpenVINS is not used by the current DAgger workflow.
 
 The Noetic implementation is on the `noetic` branch.
 
@@ -23,7 +23,7 @@ foxy/
 
 ## System architecture
 
-The Foxy system is distributed across three devices. The Raspberry Pi 4 acquires vehicle, camera, and IMU data and publishes ROS 2 topics. The laptop runs the DAgger-based software and, separately, an OpenVINS VIO pipeline that subscribes to the camera and IMU topics. It also records sensor data with rosbag and communicates with the RC transmitter interface. The STM32 controller handles the low-level analog signal interface.
+The Foxy system is distributed across three devices. The Raspberry Pi 4 acquires vehicle, camera, and IMU data and publishes ROS 2 topics. The laptop runs the unified DAgger data-collection workflow: `dagger_data_collection` records both compressed camera streams, IMU and vehicle telemetry, while `rc_interface` receives STM32 steering/throttle telemetry over USB and records expert labels. `dagger_learning` starts and stops both recorders as one session. Offline model training utilities remain in `driftmodel`. The STM32 controller handles the low-level analog signal interface.
 
 ![ROS 2 Foxy system architecture](assets/system-architecture.svg)
 
@@ -32,7 +32,7 @@ The diagram shows two separate sensor paths on the Raspberry Pi:
 - **Vehicle sensor path (driftmodel):** the existing vehicle sensor node publishes the data used by the laptop-side ROS 2 software. The Raspberry Pi and laptop exchange ROS 2 messages over the network.
 - **Camera / IMU path (sensor_publisher):** the fixed camera, steering-linked rotating camera, and ISM330DHCX publish camera images through `image_transport` and IMU data on `/imu/data_raw`. The camera publishers use `/camera/fixed/image_raw` and `/camera/rotating/image_raw` as base topics and expose the compressed transport topics `/camera/fixed/image_raw/compressed` and `/camera/rotating/image_raw/compressed`. These compressed image topics and `/imu/data_raw` are transported over ROS 2 DDS to the laptop, where a modified OpenVINS subscriber consumes them for visual-inertial odometry (VIO). The subscriber modification adds support for `sensor_msgs/CompressedImage`; OpenVINS itself is maintained in a separate external workspace and is not included in this repository. The same compressed camera and IMU topics can also be recorded with rosbag for replay and offline analysis. This OpenVINS path is separate from the existing DAgger perception and control pipeline.
 
-The laptop communicates with the STM32F401CCU6 over USB CDC. The STM32 reads steering and throttle signals from the RC transmitter through ADC and outputs analog steering and throttle commands through two MCP4725 DACs. GPIO inputs select manual transmitter control or laptop-command mode. The STM32 is the radio-interface controller; it is not a ROS 2 node.
+The laptop `rc_interface` package communicates with the STM32F401CCU6 over USB CDC and records its telemetry directly; it does not publish a redundant `/ctrl_val` ROS topic. The STM32 reads steering and throttle signals from the RC transmitter through ADC and outputs analog steering and throttle commands through two MCP4725 DACs. GPIO inputs select manual transmitter control or laptop-command mode. The STM32 is the radio-interface controller; it is not a ROS 2 node.
 
 The STM32 firmware is carried over from the Noetic setup. The ROS 2 port primarily updates the Raspberry Pi and laptop software. The STM32 project includes its CubeMX configuration, application source, HAL/CMSIS drivers, USB CDC middleware, and the MCP4725 driver. IDE workspace metadata and compiled Debug output are excluded.
 
@@ -43,7 +43,7 @@ Differences from the Noetic layout:
 - Launch files are Python (`launch/*.py`). `demo.rviz` is a minimal rviz2 config (grid and odometry).
 - A separate `sensor_publisher` package under `RPi4/` publishes two grayscale camera image topics and raw accelerometer/gyroscope measurements from the ISM330DHCX. Camera V4L2 buffer timestamps and IMU GPIO data-ready event timestamps are converted to the Raspberry Pi ROS clock before publication.
 - The two camera capture threads are independent and are not hardware-trigger synchronized. A common ROS clock makes timestamp comparison possible, but does not by itself prove that the physical exposure and IMU sampling instants are aligned. The camera-to-IMU offset is still under evaluation.
-- OpenVINS runs from a separate laptop workspace/repository and consumes the camera and IMU topics over ROS 2 DDS; its source is not part of this repository. The OpenVINS VIO output is not yet integrated into the DAgger perception/control pipeline. Camera calibration messages are not published by `sensor_publisher`.
+- OpenVINS is not used in the current data-collection or DAgger workflow. The two camera streams and raw IMU are recorded directly by `dagger_data_collection`.
 - The recorded data and trained models were not carried over.
 
 ## Sensor acquisition and timestamp validation
@@ -103,7 +103,7 @@ The timing analysis uses a 245.6-second capture recorded on the laptop while the
 - **Camera and IMU stamps:** the nearest IMU sample to a frame stamp has a median distance of 1.13 ms (99th percentile 2.24 ms). This is only the IMU spacing; it says nothing about the real exposure offset.
 - **Arrival at the laptop:** relative to IMU samples with the same stamp, camera frames arrive a median of 15.7 ms (fixed) and 12.2 ms (rotating) later. When a frame arrives, the IMU samples covering its stamp have not all arrived yet for 0.57 % (fixed) and 0.86 % (rotating) of the frames, so a consumer should wait for the IMU instead of assuming it is already there.
 
-These are timestamp statistics. They do not establish physical synchronization between the cameras or between the cameras and the IMU. The `/ctrl_val` and `/sensors` streams are not part of this capture.
+These are timestamp statistics. They do not establish physical synchronization between the cameras or between the cameras and the IMU. The `/sensors` stream is not part of this timing capture.
 
 
 ## Device-specific setup
@@ -125,7 +125,7 @@ git sparse-checkout init --cone
 git sparse-checkout set foxy/laptop
 ```
 
-Create the ROS 2 workspace and link the two packages:
+Create the ROS 2 workspace and link the laptop packages:
 
 ```bash
 mkdir -p ~/foxy_ws/src

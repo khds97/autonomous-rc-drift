@@ -6,8 +6,11 @@ ROS 2 Foxy packages and tools intended to run on the Ubuntu laptop.
 
 | Package | Description |
 |---|---|
-| `driftmodel` | Laptop-side scripts, training code, and launch files |
-| `driftmodel_msg` | Custom message and interface definitions |
+| `driftmodel` | Existing vehicle interface, DAgger model and training tools |
+| `driftmodel_msg` | Shared ROS message and service definitions |
+| `dagger_data_collection` | C++ subscriber and asynchronous sensor recorder |
+| `rc_interface` | STM32 USB interface and asynchronous expert-label recorder |
+| `dagger_learning` | Unified DAgger session start/stop orchestration |
 
 ## Requirements
 
@@ -15,6 +18,7 @@ ROS 2 Foxy packages and tools intended to run on the Ubuntu laptop.
 - ROS 2 Foxy
 - Git
 - Colcon
+- Python 3 and pyserial
 
 ## Get the laptop packages
 
@@ -24,24 +28,10 @@ Run the following commands on the laptop:
 
 ```bash
 cd ~
-
 git clone -b foxy https://github.com/khds97/autonomous-rc-drift.git
-
 cd ~/autonomous-rc-drift
 git sparse-checkout init --cone
 git sparse-checkout set foxy/laptop
-```
-
-The laptop packages are available under:
-
-```
-foxy/laptop/
-```
-
-Check the selected directory with:
-
-```bash
-git sparse-checkout list
 ```
 
 If you already cloned the full repository, you do not need to clone it again. From the repository directory, run:
@@ -51,59 +41,38 @@ git sparse-checkout init --cone
 git sparse-checkout set foxy/laptop
 ```
 
-Cone-mode sparse checkout also keeps files directly inside the repository root and the `foxy/` parent directory. The laptop-specific packages themselves remain under `foxy/laptop/`.
-
 ## Install dependencies
-
-Make sure ROS 2 Foxy is installed, then run:
 
 ```bash
 source /opt/ros/foxy/setup.bash
 cd ~/autonomous-rc-drift/foxy/laptop
-
 rosdep update
 rosdep install --from-paths . --ignore-src -r -y
 ```
 
-If `rosdep` is not installed:
+If pyserial is not installed:
 
 ```bash
-sudo apt update
-sudo apt install python3-rosdep
-sudo rosdep init
-rosdep update
+sudo apt install python3-serial
 ```
 
 ## Build
 
-Build the laptop packages:
-
 ```bash
 cd ~/autonomous-rc-drift/foxy/laptop
 source /opt/ros/foxy/setup.bash
-
 colcon build --symlink-install
-```
-
-Source the workspace after building:
-
-```bash
 source install/setup.bash
 ```
 
-For each new terminal:
+## Record a unified DAgger session
+
+After the camera, IMU and vehicle sensor publishers are running on the Raspberry Pi
+and the laptop has the STM32 connected over USB:
 
 ```bash
-source /opt/ros/foxy/setup.bash
-source ~/autonomous-rc-drift/foxy/laptop/install/setup.bash
+ros2 run dagger_learning session_manager.py
 ```
 
-## Run
-
-Run the required laptop-side nodes or launch files after building the workspace. Refer to the README files in the individual packages for their launch commands and configuration.
-
-## Notes
-
-- The laptop and Raspberry Pi use different sparse-checkout paths. On the laptop, use `git sparse-checkout set foxy/laptop`; on the Raspberry Pi, use `git sparse-checkout set foxy/RPi4`.
-- If you need to change which part of the repository is checked out, run `git sparse-checkout set` again from the repository root.
-- Build and test the packages on the laptop after installing their dependencies.
+The manager creates one session directory containing sensor streams and expert
+steering/throttle labels. Press Ctrl+C to stop both recorders and flush their queues.

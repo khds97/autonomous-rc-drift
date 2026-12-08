@@ -42,7 +42,7 @@ The repository contains development work across different ROS environments:
 
 ![ROS 2 Foxy system architecture](foxy/assets/system-architecture.svg)
 
-The diagram shows the current ROS 2 Foxy architecture: the Raspberry Pi 4 publishes vehicle telemetry and camera/IMU data over ROS 2 DDS; the laptop runs the DAgger software, the separate OpenVINS VIO pipeline, and rosbag recording; and the STM32F401CCU6 provides the USB-connected RC transmitter signal interface. OpenVINS is not yet integrated into the DAgger perception/control pipeline, and full vehicle-system integration has not yet been validated.
+The Raspberry Pi 4 publishes vehicle telemetry and camera/IMU data over ROS 2 DDS. On the laptop, `dagger_data_collection` records camera, IMU and vehicle telemetry, `rc_interface` records STM32 steering/throttle telemetry over USB, and `dagger_learning` manages both recorders as one session. The STM32F401CCU6 provides the USB-connected RC transmitter signal interface. Full vehicle-system integration has not yet been validated.
 
 The Raspberry Pi and the laptop exchange the ROS 2 topics over the network (Wi-Fi).
 
@@ -53,7 +53,7 @@ The Raspberry Pi and the laptop exchange the ROS 2 topics over the network (Wi-F
 | `/sensors` | `driftmodel_msg/Sensors` (motor rpm, four wheel speeds, `tire_pwm`, current) | `driftmodel` | 60 Hz (configured) |
 | `/ctrl_val` | `driftmodel_msg/CtrlVal` (steering, throttle, mode, punishment) | `usb_receiver` | 100 Hz |
 
-`driftmodel_env` synchronizes the DAgger inputs available to that pipeline, including IMU data, `/sensors` and `/ctrl_val`, with an `ApproximateTimeSynchronizer` (0.1 s tolerance) and builds the state. OpenVINS odometry is not currently an input to this environment. The state is standardized with a scaler that is saved next to each model, and the predicted action is de-normalized before it is sent.
+The current laptop workflow records camera, IMU and vehicle telemetry through `dagger_data_collection`, and records STM32 steering/throttle telemetry through `rc_interface` into the same session. No `/ctrl_val` ROS topic is published.
 
 ## Verification
 
