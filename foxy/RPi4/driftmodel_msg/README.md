@@ -14,7 +14,7 @@ Message definition of the vehicle sensor data. The Raspberry Pi package `driftmo
 
 `driftmodel` depends on this package (`find_package(driftmodel_msg)`), so this package has to be built first. `colcon` handles the order when both are in the same workspace.
 
-The laptop has its own `driftmodel_msg` (`foxy/laptop/driftmodel_msg`) that contains the same `Sensors.msg` plus `CtrlVal`, `PoseFlag` and the `Flag` service. The two `Sensors.msg` files must stay identical. If they differ, the laptop cannot receive the messages. After changing one, copy the change to the other and rebuild both machines.
+The laptop has its own `driftmodel_msg` package (`foxy/laptop/driftmodel_msg`) containing the same `Sensors.msg`. The two `Sensors.msg` files must stay identical. If they differ, the laptop cannot receive the messages. After changing one, copy the change to the other and rebuild both machines.
 
 ## Build
 
