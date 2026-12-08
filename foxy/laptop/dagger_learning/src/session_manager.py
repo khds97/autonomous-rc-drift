@@ -154,7 +154,7 @@ def main():
 
         start_marker = os.path.join(session_dir, 'START')
         with open(start_marker, 'x') as marker:
-            marker.write('{}\\n'.format(time.time_ns()))
+            marker.write('{}\n'.format(time.time_ns()))
             marker.flush()
             os.fsync(marker.fileno())
 
