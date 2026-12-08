@@ -12,7 +12,6 @@ install(PROGRAMS
 install(FILES
   src/expert_recorder.py
   ../driftmodel/src/usb_receiver.py
-  ../driftmodel/src/utils.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
