@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Receive STM32 telemetry and asynchronously record each valid sample."""
+import os
 import time
 
 import rclpy
@@ -33,19 +34,31 @@ class InterfaceNode(Node):
             raise
 
         self._stopped = False
+        self._recording_started = False
         self.timer = self.create_timer(0.001, self._poll_serial)
+        ready_path = os.path.join(session_dir, 'expert_data', 'READY')
+        with open(ready_path, 'x') as ready:
+            ready.write('ready\\n')
         self.get_logger().info(
-            'Recording STM32 telemetry for %s from %s' %
-            (self.get_parameter('session_id').value, port)
+            'STM32 recorder ready; waiting for shared START signal'
         )
 
     def _poll_serial(self):
+        if not self._recording_started:
+            session_dir = self.get_parameter('session_dir').value
+            if os.path.isfile(os.path.join(session_dir, 'START')):
+                self._recording_started = True
+                self.get_logger().info('Shared START signal received; STM32 recording started')
+
         try:
             records = self.usb.receive_all_data()
         except Exception as exc:
             self.get_logger().fatal('STM32 serial receive failed: %s' % exc)
             self.timer.cancel()
             rclpy.shutdown()
+            return
+
+        if not self._recording_started:
             return
 
         receive_ns = time.time_ns()
