@@ -43,7 +43,7 @@ Differences from the Noetic layout:
 - Launch files are Python (`launch/*.py`). `demo.rviz` is a minimal rviz2 config (grid and odometry).
 - A separate `sensor_publisher` package under `RPi4/` publishes two grayscale camera image topics and raw accelerometer/gyroscope measurements from the ISM330DHCX. Camera V4L2 buffer timestamps and IMU GPIO data-ready event timestamps are converted to the Raspberry Pi ROS clock before publication.
 - The two camera capture threads are independent and are not hardware-trigger synchronized. A common ROS clock makes timestamp comparison possible, but does not by itself prove that the physical exposure and IMU sampling instants are aligned. The camera-to-IMU offset is still under evaluation.
-- OpenVINS runs from a separate laptop workspace/repository and consumes the camera and IMU topics over ROS 2 DDS; its source is not part of this repository. The OpenVINS VIO output is not yet integrated into the DAgger perception/control pipeline. Camera calibration messages are not published by `sensor_publisher`.
+- OpenVINS is not used in the current data-collection or DAgger workflow. The two camera streams and raw IMU are recorded directly by `dagger_data_collection`.
 - The recorded data and trained models were not carried over.
 
 ## Sensor acquisition and timestamp validation
@@ -103,7 +103,7 @@ The timing analysis uses a 245.6-second capture recorded on the laptop while the
 - **Camera and IMU stamps:** the nearest IMU sample to a frame stamp has a median distance of 1.13 ms (99th percentile 2.24 ms). This is only the IMU spacing; it says nothing about the real exposure offset.
 - **Arrival at the laptop:** relative to IMU samples with the same stamp, camera frames arrive a median of 15.7 ms (fixed) and 12.2 ms (rotating) later. When a frame arrives, the IMU samples covering its stamp have not all arrived yet for 0.57 % (fixed) and 0.86 % (rotating) of the frames, so a consumer should wait for the IMU instead of assuming it is already there.
 
-These are timestamp statistics. They do not establish physical synchronization between the cameras or between the cameras and the IMU. The `/ctrl_val` and `/sensors` streams are not part of this capture.
+These are timestamp statistics. They do not establish physical synchronization between the cameras or between the cameras and the IMU. The `/sensors` stream is not part of this timing capture.
 
 
 ## Device-specific setup
