@@ -50,7 +50,7 @@
 
 #define DAC_VOLT_MAX          3.3f
 #define STEER_NEUTRAL_V       1.51f   /* used until the first laptop command arrives */
-#define THROTTLE_NEUTRAL_V    1.82f;
+#define THROTTLE_NEUTRAL_V    1.82f
 
 #define CMD_LINE_MAX          32U
 #define CMD_PAIR_TIMEOUT_MS   50U      /* max gap between the two lines of one command */
