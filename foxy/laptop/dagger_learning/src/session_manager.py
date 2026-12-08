@@ -136,6 +136,28 @@ def main():
     try:
         for name, command in commands.items():
             processes[name] = subprocess.Popen(command, start_new_session=True)
+
+        # Wait until both recorders have initialized before allowing either to record.
+        ready_paths = (
+            os.path.join(session_dir, 'sensor_data', 'READY'),
+            os.path.join(session_dir, 'expert_data', 'READY'),
+        )
+        startup_deadline = time.monotonic() + 30.0
+        while not all(os.path.isfile(path) for path in ready_paths):
+            exited = [(name, proc.returncode) for name, proc in processes.items()
+                      if proc.poll() is not None]
+            if exited:
+                raise RuntimeError('Recorder exited before READY: {}'.format(exited))
+            if time.monotonic() >= startup_deadline:
+                raise RuntimeError('Timed out waiting for recorder READY markers')
+            time.sleep(0.05)
+
+        start_marker = os.path.join(session_dir, 'START')
+        with open(start_marker, 'x') as marker:
+            marker.write('{}\\n'.format(time.time_ns()))
+            marker.flush()
+            os.fsync(marker.fileno())
+
         metadata['status'] = 'recording'
         write_metadata(metadata_path, metadata)
 
