@@ -7,9 +7,6 @@ find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Sensors.msg"
-  "msg/CtrlVal.msg"
-  "msg/PoseFlag.msg"
-  "srv/Flag.srv"
   DEPENDENCIES std_msgs
 )
 
