@@ -123,7 +123,7 @@
 <!-- Notes -->
 <rect x="45" y="975" width="1710" height="105" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
 <text x="78" y="1013" class="panel-title">Architecture notes</text>
-<text x="310" y="1012" class="body">• Two cameras, raw IMU and vehicle telemetry are recorded directly; no VIO subsystem is used.</text>
+<text x="310" y="1012" class="body">• Both camera streams, raw IMU and vehicle telemetry are recorded directly by the laptop.</text>
 <text x="310" y="1042" class="body">• Laptop arrival timestamps align the independent streams offline; raw recordings are retained.</text>
 <text x="310" y="1070" class="small">STM32 is a USB-connected hardware interface, not a ROS 2 node. End-to-end vehicle integration has not yet been validated.</text>
 </svg>
