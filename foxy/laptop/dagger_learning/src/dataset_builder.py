@@ -76,6 +76,8 @@ def build(args):
     }
     times = {}
     for name, rows in stream_rows.items():
+        for source_index, row in enumerate(rows):
+            row['_source_row_index'] = source_index
         rows.sort(key=timestamp)
         times[name] = [timestamp(row) for row in rows]
 
@@ -143,22 +145,22 @@ def build(args):
             'fixed_receive_ns': fixed_row['receive_ns'],
             'fixed_offset': fixed_offset,
             'fixed_length': fixed_length,
-            'rotating_row_index': rotating_index,
+            'rotating_row_index': rotating['_source_row_index'],
             'rotating_frame_index': rotating['frame_index'],
             'rotating_stamp_ns': rotating['stamp_ns'],
             'rotating_receive_ns': rotating['receive_ns'],
             'rotating_offset': rotating_offset,
             'rotating_length': rotating_length,
             'rotating_delta_ns': rotating_delta,
-            'imu_row_index': imu_index,
+            'imu_row_index': imu['_source_row_index'],
             'imu_stamp_ns': imu['stamp_ns'],
             'imu_receive_ns': imu['receive_ns'],
             'imu_delta_ns': imu_delta,
-            'sensors_row_index': sensors_index,
+            'sensors_row_index': sensors['_source_row_index'],
             'sensors_stamp_ns': sensors['stamp_ns'],
             'sensors_receive_ns': sensors['receive_ns'],
             'sensors_delta_ns': sensors_delta,
-            'expert_row_index': expert_index,
+            'expert_row_index': expert['_source_row_index'],
             'expert_receive_ns': expert['receive_ns'],
             'expert_delta_ns': expert_delta,
         }
