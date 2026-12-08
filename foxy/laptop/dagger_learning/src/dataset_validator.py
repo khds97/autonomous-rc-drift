@@ -5,23 +5,52 @@ import argparse
 import json
 import os
 import sys
+from collections import Counter
 
 import numpy as np
 
-from dataset_loader import DAggerDataset
+from dataset_loader import (
+    DAggerDataset,
+    IMU_FIELDS,
+    VEHICLE_FIELDS,
+    EXPERT_FIELDS,
+    EXPERT_FLAG_FIELDS,
+)
 
 
 def summarize(values):
-    values = np.asarray(values, dtype=np.float64)
-    if values.size == 0:
+    """Return distribution statistics for finite numeric values only."""
+    values = np.asarray(values, dtype=np.float64).reshape(-1)
+    finite = values[np.isfinite(values)]
+    if finite.size == 0:
         return None
     return {
-        'min': float(np.min(values)),
-        'p50': float(np.percentile(values, 50)),
-        'p95': float(np.percentile(values, 95)),
-        'p99': float(np.percentile(values, 99)),
-        'max': float(np.max(values)),
+        'count': int(finite.size),
+        'min': float(np.min(finite)),
+        'max': float(np.max(finite)),
+        'mean': float(np.mean(finite)),
+        'std': float(np.std(finite)),
+        'p50': float(np.percentile(finite, 50)),
+        'p95': float(np.percentile(finite, 95)),
+        'p99': float(np.percentile(finite, 99)),
     }
+
+
+def field_report(values_by_field, nonfinite_counts):
+    report = {}
+    for field, values in values_by_field.items():
+        stats = summarize(values)
+        count = len(values)
+        zero_count = sum(value == 0.0 for value in values if np.isfinite(value))
+        report[field] = {
+            'statistics': stats,
+            'nonfinite_count': int(nonfinite_counts[field]),
+            'zero_count': int(zero_count),
+            'zero_ratio': (
+                float(zero_count / count) if count else None
+            ),
+        }
+    return report
 
 
 def main():
@@ -37,9 +66,19 @@ def main():
     errors = []
     image_shapes = {'fixed': set(), 'rotating': set()}
     time_deltas = {'rotating': [], 'imu': [], 'sensors': [], 'expert': []}
-    expert_values = {'steer_voltage': [], 'throttle_voltage': []}
-    imu_values = []
-    vehicle_values = []
+
+    imu_values = {field: [] for field in IMU_FIELDS}
+    vehicle_values = {field: [] for field in VEHICLE_FIELDS}
+    expert_values = {field: [] for field in EXPERT_FIELDS}
+    nonfinite_counts = {
+        group: {field: 0 for field in fields}
+        for group, fields in (
+            ('imu', IMU_FIELDS),
+            ('vehicle', VEHICLE_FIELDS),
+            ('expert_action', EXPERT_FIELDS),
+        )
+    }
+    expert_flag_counts = {field: Counter() for field in EXPERT_FLAG_FIELDS}
     previous_anchor = None
 
     try:
@@ -61,15 +100,27 @@ def main():
                     if image.dtype != np.uint8 or image.ndim != 3 or image.shape[2] != 3:
                         errors.append('row {}: invalid {} image dtype/shape'.format(i, name))
 
-                for name in ('imu', 'vehicle', 'expert_action'):
-                    values = sample[name]
+                for group, fields, key in (
+                    ('imu', IMU_FIELDS, 'imu'),
+                    ('vehicle', VEHICLE_FIELDS, 'vehicle'),
+                    ('expert_action', EXPERT_FIELDS, 'expert_action'),
+                ):
+                    values = sample[key]
                     if not np.all(np.isfinite(values)):
-                        errors.append('row {}: {} contains NaN/Inf'.format(i, name))
+                        errors.append('row {}: {} contains NaN/Inf'.format(i, key))
+                    for field, value in zip(fields, values):
+                        value = float(value)
+                        if not np.isfinite(value):
+                            nonfinite_counts[group][field] += 1
+                        if group == 'imu':
+                            imu_values[field].append(value)
+                        elif group == 'vehicle':
+                            vehicle_values[field].append(value)
+                        else:
+                            expert_values[field].append(value)
 
-                imu_values.extend(sample['imu'].tolist())
-                vehicle_values.extend(sample['vehicle'].tolist())
-                expert_values['steer_voltage'].append(float(sample['expert_action'][0]))
-                expert_values['throttle_voltage'].append(float(sample['expert_action'][1]))
+                for field, value in sample['expert_flags'].items():
+                    expert_flag_counts[field][str(value)] += 1
 
                 for name, delta in sample['time_deltas_ns'].items():
                     time_deltas[name].append(abs(int(delta)) / 1e6)
@@ -93,11 +144,14 @@ def main():
         'time_delta_abs_ms': {
             name: summarize(values) for name, values in time_deltas.items()
         },
-        'expert_action_voltage': {
-            name: summarize(values) for name, values in expert_values.items()
+        'imu_field_stats': field_report(imu_values, nonfinite_counts['imu']),
+        'vehicle_field_stats': field_report(
+            vehicle_values, nonfinite_counts['vehicle']),
+        'expert_action_field_stats': field_report(
+            expert_values, nonfinite_counts['expert_action']),
+        'expert_flag_counts': {
+            field: dict(counts) for field, counts in expert_flag_counts.items()
         },
-        'imu_values': summarize(imu_values),
-        'vehicle_values': summarize(vehicle_values),
         'error_count': len(errors),
         'errors_preview': errors[:20],
     }
