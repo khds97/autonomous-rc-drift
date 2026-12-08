@@ -276,15 +276,21 @@ I reviewed the Noetic code together with its recorded dataset (12,401 samples, 4
 
 ## Testing
 
+The table separates component checks, data-pipeline checks, and full vehicle integration. A successful software or dataset-pipeline test does not establish that the complete RC car is ready for autonomous driving.
+
 | Part | Status |
 |---|---|
-| Raspberry Pi 4: `sensor_publisher` | Merged package built and launched on the Pi. Both camera topics and `/imu/data_raw` were recorded together on the laptop (`sensor_timestamps.csv`); rates, drift, gaps and arrival times are documented above. The camera-to-IMU offset is still not measured |
-| Wheel speed and motor hall decoding (`wheelSpeed.hpp`) | Unit tests on a PC with synthetic pulses: 600-3000 rpm, tick wrap, timeout, late pulse, 4 wheels at different speeds, zero on stop |
-| `driver`, `pwm`, `ADS1115`, `I2Cdev` | Compiled with `-Wall -Wextra`. `driver` was linked and run against a stub pigpio |
-| Preprocessing, training, DAgger loop, USB parser, environment | Python tests with a fake serial port, a fake environment and stubbed ROS modules. Training was run on the old Noetic data converted to the new format |
-| `pubSensorData.cpp`, `driftmodel_node.cpp`, laptop ROS 2 runtime, launch files, `demo.rviz` | Checked for syntax and structure only. The complete vehicle sensor and laptop system has not been tested end-to-end |
-| Hardware: camera and ISM330DHCX IMU | Built and run on Raspberry Pi 4; ROS 2 topic publishing verified |
-| Hardware: pigpio, ADS1115, STM32 controller and full vehicle integration | Not tested as an integrated system |
+| Raspberry Pi 4: `sensor_publisher` | Merged package built and launched on the Pi. Fixed and rotating compressed camera streams and `/imu/data_raw` were captured for timestamp analysis; rates, stamp gaps, clock drift, and relative arrival behavior are documented above. The two cameras are not hardware-trigger synchronized, and the physical camera-to-IMU offset has not been measured. |
+| Vehicle sensor algorithms (`wheelSpeed.hpp`) | PC unit tests with synthetic pulses cover 600–3000 rpm, tick wrap, timeout, late pulse, four wheels at different speeds, and zero speed on stop. On-car measurement accuracy has not been verified. |
+| `driver`, `pwm`, `ADS1115`, `I2Cdev` | Compiled with `-Wall -Wextra`. `driver` was linked and run against a stub pigpio. This does not verify the physical sensor hardware on the vehicle. |
+| STM32 USB telemetry and `rc_interface` | USB CDC telemetry reception and direct expert-data recording on the laptop have been exercised. Transmitter/laptop command switching and complete vehicle safety behavior have not been validated end-to-end. |
+| `dagger_data_collection` | C++ recorder built and exercised. It subscribes to both compressed camera topics, `/imu/data_raw`, and `/sensors`, and writes image payloads asynchronously with per-stream indexes and sensor CSV files. Sustained loss-free operation under all runtime loads has not been established. |
+| `dagger_learning` session manager | READY/START coordination of the sensor and expert recorders, shared session start, shutdown, and recorder completion handling have been exercised. |
+| Dataset builder | Offline matching and generation of the dataset index have been exercised. Matching uses fixed-camera frames as anchors and applies independent timestamp tolerances to the other streams. |
+| Dataset loader | Built and smoke-tested. Compressed fixed/rotating images decode through OpenCV, and IMU, vehicle telemetry, expert actions, flags, and time deltas can be loaded. |
+| Dataset validator | Implemented structural checks, timestamp-match summaries, image byte-range checks, non-finite checks, per-field statistics, and categorical expert-flag counts. The latest categorical-flag output change still requires a fresh local run to confirm. Dataset semantics and suitability for training remain to be reviewed. |
+| Legacy preprocessing, training, DAgger loop, and environment | Python tests used a fake serial port, fake environment, and stubbed ROS modules. Training was exercised on the historical Noetic dataset converted to the then-current format; this does not verify training on the current Foxy dataset. |
+| Full vehicle integration and autonomous drifting | Not yet validated as an integrated system. Physical operation of the complete vehicle sensor path, STM32 command interface, laptop workflow, manual takeover, and autonomous drift behavior remains outstanding. |
 
 ## Related
 
