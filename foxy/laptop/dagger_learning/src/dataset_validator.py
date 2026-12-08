@@ -78,7 +78,9 @@ def main():
             ('expert_action', EXPERT_FIELDS),
         )
     }
-    expert_flag_counts = {field: Counter() for field in EXPERT_FLAG_FIELDS}
+    # Sequence and STM32 timestamps are identifiers, not categorical flags.
+    expert_flag_fields = ('mode_flag', 'punishment_flag')
+    expert_flag_counts = {field: Counter() for field in expert_flag_fields}
     previous_anchor = None
 
     try:
@@ -119,8 +121,8 @@ def main():
                         else:
                             expert_values[field].append(value)
 
-                for field, value in sample['expert_flags'].items():
-                    expert_flag_counts[field][str(value)] += 1
+                for field in expert_flag_fields:
+                    expert_flag_counts[field][str(sample['expert_flags'][field])] += 1
 
                 for name, delta in sample['time_deltas_ns'].items():
                     time_deltas[name].append(abs(int(delta)) / 1e6)
