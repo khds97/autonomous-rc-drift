@@ -14,7 +14,4 @@ install(FILES
   src/preprocess.py
   DESTINATION lib/${PROJECT_NAME})
 
-install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
-install(FILES demo.rviz DESTINATION share/${PROJECT_NAME})
-
 ament_package()
