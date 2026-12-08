@@ -5,6 +5,7 @@ find_package(ament_cmake REQUIRED)
 
 install(PROGRAMS
   src/session_manager.py
+  src/dataset_builder.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
