@@ -100,7 +100,7 @@ public:
     if (!ready.is_open()) {
       throw std::runtime_error("Could not create sensor READY marker");
     }
-    ready << "ready\\n";
+    ready << "ready\n";
     ready.close();
 
     RCLCPP_INFO(get_logger(), "Sensor recorder ready; waiting for shared START signal");
