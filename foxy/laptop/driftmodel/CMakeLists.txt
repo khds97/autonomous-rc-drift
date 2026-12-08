@@ -3,15 +3,6 @@ project(driftmodel)
 
 find_package(ament_cmake REQUIRED)
 
-# Offline model training only. Runtime data collection is handled by
-# dagger_data_collection and rc_interface.
-install(PROGRAMS
-  src/train_agent.py
-  DESTINATION lib/${PROJECT_NAME})
-
-install(FILES
-  src/model.py
-  src/preprocess.py
-  DESTINATION lib/${PROJECT_NAME})
+# New policy model sources will be added here.
 
 ament_package()
