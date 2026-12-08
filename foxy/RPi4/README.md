@@ -191,7 +191,7 @@ The Raspberry Pi publishes the camera base topics with `image_transport` and pub
 - `/camera/rotating/image_raw/compressed` — rotating camera image
 - `/imu/data_raw` — IMU measurements
 
-These topics are transported over ROS 2 DDS to the laptop. The laptop-side `dagger_data_collection` package subscribes directly to both compressed camera topics and `/imu/data_raw`, alongside `/sensors`, and records them asynchronously as part of each DAgger data-collection session. No visual-inertial odometry pipeline is used.
+These topics are transported over ROS 2 DDS to the laptop. The laptop-side `dagger_data_collection` package subscribes directly to both compressed camera topics and `/imu/data_raw`, alongside `/sensors`, and records them asynchronously as part of each DAgger data-collection session.
 
 ## Notes
 
