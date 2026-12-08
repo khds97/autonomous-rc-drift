@@ -11,8 +11,8 @@ VOLT_MIN = 0.0
 VOLT_MAX = 3.3
 
 # Neutral values configured in STM32 main.c.
-STEER_NEUTRAL = 1.81
-THROTTLE_NEUTRAL = 1.52
+STEER_NEUTRAL = 1.51
+THROTTLE_NEUTRAL = 1.82
 
 
 def clamp(value, low=VOLT_MIN, high=VOLT_MAX):
