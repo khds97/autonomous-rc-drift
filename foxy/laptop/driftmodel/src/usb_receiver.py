@@ -9,15 +9,18 @@ import time
 
 import serial
 
-from utils import (
-    clamp,
-    STEER_NEUTRAL,
-    THROTTLE_NEUTRAL,
-    STEER_VOLT_MIN,
-    STEER_VOLT_MAX,
-    THROTTLE_VOLT_MIN,
-    THROTTLE_VOLT_MAX,
-)
+# Keep the USB protocol module self-contained: rc_interface installs this file
+# without importing driftmodel's private helper modules.
+STEER_VOLT_MIN = 0.0
+STEER_VOLT_MAX = 3.3
+THROTTLE_VOLT_MIN = 0.0
+THROTTLE_VOLT_MAX = 3.3
+STEER_NEUTRAL = 1.51
+THROTTLE_NEUTRAL = 1.82
+
+
+def clamp(value, low, high):
+    return max(low, min(high, float(value)))
 
 MAX_PENDING_BYTES = 4096
 
@@ -60,12 +63,12 @@ class LineBuffer:
 
     def feed_all(self, data):
         self._pending += data
-        if len(self._pending) > MAX_PENDING_BYTES and b'\\n' not in self._pending:
+        if len(self._pending) > MAX_PENDING_BYTES and b'\n' not in self._pending:
             self._pending = b''
             self.oversized_lines += 1
             return []
 
-        chunks = self._pending.split(b'\\n')
+        chunks = self._pending.split(b'\n')
         self._pending = chunks[-1]
         if len(self._pending) > MAX_PENDING_BYTES:
             self._pending = b''
@@ -73,7 +76,7 @@ class LineBuffer:
 
         records = []
         for raw in chunks[:-1]:
-            if raw.endswith(b'\\r'):
+            if raw.endswith(b'\r'):
                 raw = raw[:-1]
             try:
                 line = raw.decode('ascii')
@@ -140,7 +143,7 @@ class USBReceiver:
         """Clamp each DAC channel independently and send the two-line command."""
         steer = clamp(steer, STEER_VOLT_MIN, STEER_VOLT_MAX)
         throttle = clamp(throttle, THROTTLE_VOLT_MIN, THROTTLE_VOLT_MAX)
-        payload = '{:.6f}\\n{:.6f}\\n'.format(steer, throttle).encode('ascii')
+        payload = '{:.6f}\n{:.6f}\n'.format(steer, throttle).encode('ascii')
         with self._write_lock:
             written = self._serial.write(payload)
             if written != len(payload):
