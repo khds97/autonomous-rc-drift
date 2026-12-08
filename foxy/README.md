@@ -30,7 +30,7 @@ The Foxy system is distributed across three devices. The Raspberry Pi 4 acquires
 The diagram shows two separate sensor paths on the Raspberry Pi:
 
 - **Vehicle sensor path (driftmodel):** the existing vehicle sensor node publishes the data used by the laptop-side ROS 2 software. The Raspberry Pi and laptop exchange ROS 2 messages over the network.
-- **Camera / IMU path (`sensor_publisher`):** the fixed camera, steering-linked rotating camera, and ISM330DHCX publish compressed camera images and raw IMU measurements. The laptop-side `dagger_data_collection` subscribes directly to `/camera/fixed/image_raw/compressed`, `/camera/rotating/image_raw/compressed`, `/imu/data_raw`, and `/sensors`, then records each stream asynchronously. No visual-inertial odometry node is part of the current system.
+- **Camera / IMU path (`sensor_publisher`):** the fixed camera, steering-linked rotating camera, and ISM330DHCX publish compressed camera images and raw IMU measurements. The laptop-side `dagger_data_collection` subscribes directly to `/camera/fixed/image_raw/compressed`, `/camera/rotating/image_raw/compressed`, `/imu/data_raw`, and `/sensors`, then records each stream asynchronously.
 
 The laptop `rc_interface` package communicates with the STM32F401CCU6 over USB CDC and records its telemetry directly; it does not publish a redundant `/ctrl_val` ROS topic. The STM32 reads steering and throttle signals from the RC transmitter through ADC and outputs analog steering and throttle commands through two MCP4725 DACs. GPIO inputs select manual transmitter control or laptop-command mode. The STM32 is the radio-interface controller; it is not a ROS 2 node.
 
