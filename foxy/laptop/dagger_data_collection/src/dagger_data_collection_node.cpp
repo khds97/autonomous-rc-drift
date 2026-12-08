@@ -36,6 +36,7 @@ public:
     fixed_sub_ = create_subscription<sensor_msgs::msg::CompressedImage>(
       "/camera/fixed/image_raw/compressed", qos,
       [this](sensor_msgs::msg::CompressedImage::ConstSharedPtr msg) {
+        if (!recording_started_) return;
         const auto receive_ns = get_clock()->now().nanoseconds();
         updateStats(fixed_, msg->header.stamp);
         dagger_data_collection::CameraRecord record;
@@ -47,6 +48,7 @@ public:
     rotating_sub_ = create_subscription<sensor_msgs::msg::CompressedImage>(
       "/camera/rotating/image_raw/compressed", qos,
       [this](sensor_msgs::msg::CompressedImage::ConstSharedPtr msg) {
+        if (!recording_started_) return;
         const auto receive_ns = get_clock()->now().nanoseconds();
         updateStats(rotating_, msg->header.stamp);
         dagger_data_collection::CameraRecord record;
@@ -58,6 +60,7 @@ public:
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
       "/imu/data_raw", qos,
       [this](sensor_msgs::msg::Imu::ConstSharedPtr msg) {
+        if (!recording_started_) return;
         const auto receive_ns = get_clock()->now().nanoseconds();
         updateStats(imu_, msg->header.stamp);
         dagger_data_collection::ImuRecord record;
@@ -72,6 +75,7 @@ public:
     sensors_sub_ = create_subscription<driftmodel_msg::msg::Sensors>(
       "/sensors", qos,
       [this](driftmodel_msg::msg::Sensors::ConstSharedPtr msg) {
+        if (!recording_started_) return;
         const auto receive_ns = get_clock()->now().nanoseconds();
         updateStats(sensors_, msg->header.stamp);
         dagger_data_collection::SensorsRecord record;
@@ -88,9 +92,18 @@ public:
 
     report_timer_ = create_wall_timer(
       std::chrono::seconds(1), std::bind(&DaggerDataCollectionNode::reportRates, this));
+    start_timer_ = create_wall_timer(
+      std::chrono::milliseconds(1),
+      std::bind(&DaggerDataCollectionNode::checkStartSignal, this));
 
-    RCLCPP_INFO(get_logger(), "Recording session %s: %s",
-      session_id_.c_str(), session_dir_.c_str());
+    std::ofstream ready(session_dir_ + "/sensor_data/READY", std::ios::out | std::ios::trunc);
+    if (!ready.is_open()) {
+      throw std::runtime_error("Could not create sensor READY marker");
+    }
+    ready << "ready\\n";
+    ready.close();
+
+    RCLCPP_INFO(get_logger(), "Sensor recorder ready; waiting for shared START signal");
   }
 
   ~DaggerDataCollectionNode() override
@@ -102,6 +115,20 @@ public:
   }
 
 private:
+  void checkStartSignal()
+  {
+    if (recording_started_) {
+      start_timer_->cancel();
+      return;
+    }
+    std::ifstream start(session_dir_ + "/START");
+    if (start.good()) {
+      recording_started_ = true;
+      start_timer_->cancel();
+      RCLCPP_INFO(get_logger(), "Shared START signal received; sensor recording started");
+    }
+  }
+
   struct StreamStats
   {
     uint64_t count{0};
@@ -202,6 +229,8 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Subscription<driftmodel_msg::msg::Sensors>::SharedPtr sensors_sub_;
   rclcpp::TimerBase::SharedPtr report_timer_;
+  rclcpp::TimerBase::SharedPtr start_timer_;
+  bool recording_started_{false};
 };
 
 int main(int argc, char ** argv)
