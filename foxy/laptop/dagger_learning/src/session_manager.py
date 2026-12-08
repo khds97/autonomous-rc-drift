@@ -26,6 +26,7 @@ def write_metadata(path, values):
             out.write('end_time: {}\n'.format(yaml_string(values['end_time'])))
             out.write('end_time_ns: {}\n'.format(values['end_time_ns']))
         out.write('serial_port: {}\n'.format(yaml_string(values['serial_port'])))
+        out.write('dataset_status: {}\n'.format(values.get('dataset_status', 'not_built')))
         out.write('recorders:\n')
         for name in ('sensor', 'expert'):
             code = values.get(name + '_exit_code')
@@ -104,6 +105,7 @@ def main():
         'expert_exit_code': None,
         'sensor_writer_status': 'unknown',
         'expert_writer_status': 'unknown',
+        'dataset_status': 'not_built',
     }
     metadata_path = os.path.join(session_dir, 'metadata.yaml')
     write_metadata(metadata_path, metadata)
@@ -183,8 +185,20 @@ def main():
         both_writers_ok = all(
             metadata[name + '_writer_status'] == 'completed'
             for name in ('sensor', 'expert'))
+        recorders_completed = (
+            user_stopped and not failed and all_graceful and both_writers_ok)
+        if recorders_completed:
+            result = subprocess.run([
+                'ros2', 'run', 'dagger_learning', 'dataset_builder.py',
+                '--session-dir', session_dir,
+            ], check=False)
+            metadata['dataset_status'] = (
+                'completed' if result.returncode == 0 else 'failed')
+        else:
+            metadata['dataset_status'] = 'not_built'
+
         metadata['status'] = (
-            'completed' if user_stopped and not failed and all_graceful and both_writers_ok
+            'completed' if recorders_completed and metadata['dataset_status'] == 'completed'
             else 'failed')
         write_metadata(metadata_path, metadata)
 
