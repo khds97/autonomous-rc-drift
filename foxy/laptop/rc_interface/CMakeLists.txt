@@ -11,7 +11,7 @@ install(PROGRAMS
 # Install the self-contained STM32 serial protocol implementation.
 install(FILES
   src/expert_recorder.py
-  ../driftmodel/src/usb_receiver.py
+  src/usb_receiver.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
