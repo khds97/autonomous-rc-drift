@@ -7,6 +7,7 @@ install(PROGRAMS
   src/session_manager.py
   src/dataset_builder.py
   src/dataset_loader.py
+  src/dataset_validator.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
