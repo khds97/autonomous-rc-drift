@@ -21,6 +21,29 @@ Press Ctrl+C to stop. The session manager waits for both recorder writers to
 finish, then runs `dataset_builder.py`. The session is marked `completed`
 only when recording and dataset generation both succeed.
 
+## Start synchronization
+
+Both recorders are started first, but neither stores anything until the session
+manager allows it:
+
+1. Each recorder writes a `READY` marker (`sensor_data/READY`, `expert_data/READY`)
+   once it is receiving data. The sensor recorder needs one message on each of
+   its four topics, the expert recorder one valid STM32 line.
+2. When both markers exist, the session manager writes `START` in the session
+   directory. It contains the laptop time in nanoseconds, which is also saved as
+   `recording_start_ns` in `metadata.yaml`.
+3. The recorders see `START` and begin recording. Data received before that is
+   discarded and not counted.
+
+If a recorder exits, or does not become ready within 30 s, the session is marked
+`failed` and nothing is recorded. The log names the recorder that is still
+waiting. Change the limit with `--ready-timeout <seconds>`. Start the Raspberry
+Pi nodes and power the STM32 board before the session manager.
+
+Besides the counters, `sensor_data/stats.yaml` has `max_gap_ms` for each stream:
+the largest step between two consecutive message stamps. A value far above the
+nominal period means messages were lost on the way from the Raspberry Pi.
+
 ## Dataset generation
 
 The builder uses laptop-side `receive_ns` as the common alignment clock and
@@ -43,6 +66,28 @@ Run the builder manually for an existing session, or override tolerances:
 ros2 run dagger_learning dataset_builder.py --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
 ros2 run dagger_learning dataset_builder.py --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS --expert-tolerance-ms 10
 ```
+
+## Checking `tire_pwm` as a model input
+
+`tire_pwm` is the gyro-corrected steering signal and contains the operator's steering
+input, so a model that sees it may copy the label. This tool measures how much it tells
+about the steering label, using only the numeric columns of built sessions:
+
+```bash
+ros2 run dagger_learning tire_pwm_ablation.py --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
+```
+
+It prints the correlation between `tire_pwm` and the steering label at several lags, and
+the cross-validated error of a small model that predicts steering and throttle from the IMU
+and vehicle sensors with and without `tire_pwm`. Several `--session-dir` options can be
+combined. Only operator-driven samples (`mode_flag` = 0) are used, because in laptop mode
+the voltages are the model's own commands. The camera images are not used, and the rotating
+camera turns with the steering servo, so a clean result here does not rule out a leak
+through the images.
+
+To repeat the comparison with the full policy, build it with
+`DAggerPolicy(use_tire_pwm=False)`. The `tire_pwm` column is then zeroed before the sensor
+encoder, and the rest of the data pipeline stays unchanged.
 
 ## Output
 
