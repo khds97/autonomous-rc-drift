@@ -22,6 +22,8 @@ def write_metadata(path, values):
         out.write('status: {}\n'.format(values['status']))
         out.write('start_time: {}\n'.format(yaml_string(values['start_time'])))
         out.write('start_time_ns: {}\n'.format(values['start_time_ns']))
+        if values.get('recording_start_ns'):
+            out.write('recording_start_ns: {}\n'.format(values['recording_start_ns']))
         if values.get('end_time'):
             out.write('end_time: {}\n'.format(yaml_string(values['end_time'])))
             out.write('end_time_ns: {}\n'.format(values['end_time_ns']))
@@ -85,6 +87,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output-dir', default='dagger_data')
     parser.add_argument('--serial-port', default='/dev/ACMSTM32')
+    parser.add_argument(
+        '--ready-timeout', type=float, default=30.0,
+        help='seconds to wait until both recorders receive their first data (default %(default)s)')
     args = parser.parse_args()
 
     start_ns = time.time_ns()
@@ -133,31 +138,44 @@ def main():
     processes = {}
     failed = False
     user_stopped = False
+    recording_started = False
     try:
         for name, command in commands.items():
             processes[name] = subprocess.Popen(command, start_new_session=True)
 
-        # Wait until both recorders have initialized before allowing either to record.
-        ready_paths = (
-            os.path.join(session_dir, 'sensor_data', 'READY'),
-            os.path.join(session_dir, 'expert_data', 'READY'),
-        )
-        startup_deadline = time.monotonic() + 30.0
-        while not all(os.path.isfile(path) for path in ready_paths):
+        # A recorder writes its READY marker once its output files exist and its first data
+        # has arrived (sensor topics for the sensor recorder, a valid STM32 line for the
+        # expert recorder). Neither recorder stores anything before START.
+        ready_paths = {
+            'sensor': os.path.join(session_dir, 'sensor_data', 'READY'),
+            'expert': os.path.join(session_dir, 'expert_data', 'READY'),
+        }
+        startup_deadline = time.monotonic() + args.ready_timeout
+        while True:
+            waiting = [name for name, path in ready_paths.items()
+                       if not os.path.isfile(path)]
+            if not waiting:
+                break
             exited = [(name, proc.returncode) for name, proc in processes.items()
                       if proc.poll() is not None]
             if exited:
                 raise RuntimeError('Recorder exited before READY: {}'.format(exited))
             if time.monotonic() >= startup_deadline:
-                raise RuntimeError('Timed out waiting for recorder READY markers')
+                raise RuntimeError(
+                    'Timed out waiting for READY from: {} (no data yet; are the Raspberry Pi '
+                    'nodes and the STM32 board running?)'.format(', '.join(waiting)))
             time.sleep(0.05)
 
+        # The START marker holds the laptop time (ns) at which recording was allowed.
+        recording_start_ns = time.time_ns()
         start_marker = os.path.join(session_dir, 'START')
         with open(start_marker, 'x') as marker:
-            marker.write('{}\n'.format(time.time_ns()))
+            marker.write('{}\n'.format(recording_start_ns))
             marker.flush()
             os.fsync(marker.fileno())
 
+        recording_started = True
+        metadata['recording_start_ns'] = recording_start_ns
         metadata['status'] = 'recording'
         write_metadata(metadata_path, metadata)
 
@@ -185,21 +203,24 @@ def main():
             'sensor': os.path.join(session_dir, 'sensor_data', 'stats.yaml'),
             'expert': os.path.join(session_dir, 'expert_data', 'stats.yaml'),
         }
-        deadline = time.monotonic() + 15.0
-        while time.monotonic() < deadline:
-            statuses = {name: read_writer_status(path)
-                        for name, path in writer_status_paths.items()}
-            if all(status != 'missing' for status in statuses.values()):
-                break
-            time.sleep(0.1)
+        # stop_processes() has waited for every recorder to exit, so a stats.yaml that does
+        # not exist now will never be written. Only a recorder that exited cleanly gets a
+        # short grace period, in case the file is not visible yet.
+        graceful_codes = (0, -signal.SIGINT, 128 + signal.SIGINT)
+        grace_deadline = time.monotonic() + 2.0
         for name, path in writer_status_paths.items():
-            metadata[name + '_writer_status'] = read_writer_status(path)
+            status = read_writer_status(path)
+            while (status == 'missing'
+                   and metadata[name + '_exit_code'] in graceful_codes
+                   and time.monotonic() < grace_deadline):
+                time.sleep(0.05)
+                status = read_writer_status(path)
+            metadata[name + '_writer_status'] = status
 
         metadata['end_time_ns'] = time.time_ns()
         metadata['end_time'] = datetime.fromtimestamp(
             metadata['end_time_ns'] / 1e9).astimezone().isoformat()
 
-        graceful_codes = (0, -signal.SIGINT, 128 + signal.SIGINT)
         all_started = len(processes) == 2
         all_graceful = all_started and all(
             metadata[name + '_exit_code'] in graceful_codes
@@ -207,15 +228,22 @@ def main():
         both_writers_ok = all(
             metadata[name + '_writer_status'] == 'completed'
             for name in ('sensor', 'expert'))
+        # A session stopped before START has no data, so there is nothing to build.
         recorders_completed = (
-            user_stopped and not failed and all_graceful and both_writers_ok)
+            user_stopped and recording_started and not failed
+            and all_graceful and both_writers_ok)
         if recorders_completed:
-            result = subprocess.run([
-                'ros2', 'run', 'dagger_learning', 'dataset_builder.py',
-                '--session-dir', session_dir,
-            ], check=False)
-            metadata['dataset_status'] = (
-                'completed' if result.returncode == 0 else 'failed')
+            try:
+                result = subprocess.run([
+                    'ros2', 'run', 'dagger_learning', 'dataset_builder.py',
+                    '--session-dir', session_dir,
+                ], check=False)
+                metadata['dataset_status'] = (
+                    'completed' if result.returncode == 0 else 'failed')
+            except KeyboardInterrupt:
+                # A second Ctrl+C during the build must still leave a final metadata file.
+                metadata['dataset_status'] = 'failed'
+                print('Dataset build interrupted', flush=True)
         else:
             metadata['dataset_status'] = 'not_built'
 
