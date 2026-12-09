@@ -1,5 +1,5 @@
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, ExecuteProcess
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
@@ -45,11 +45,9 @@ def generate_launch_description():
 
         # Recording modes use session_manager so the STM32 expert recorder,
         # shared START marker, shutdown, and dataset builder remain coordinated.
-        Node(
-            package="dagger_learning",
-            executable="session_manager.py",
-            name="dagger_session_manager",
-            arguments=[
+        ExecuteProcess(
+            cmd=[
+                "ros2", "run", "dagger_learning", "session_manager.py",
                 "--mode", mode,
                 "--output-dir", output_dir,
                 "--serial-port", serial_port,
