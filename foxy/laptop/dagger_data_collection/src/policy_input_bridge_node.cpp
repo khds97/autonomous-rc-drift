@@ -3,15 +3,15 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
-#include <vector>
+#include <utility>
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-#include "dagger_data_collection/record.hpp"
 #include "driftmodel_msg/msg/policy_input.hpp"
 #include "driftmodel_msg/msg/sensors.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -92,8 +92,9 @@ public:
           steadyNowNs(), values}, 64);
       });
 
+    // Reliable output matches the default reliable Python subscription.
     input_pub_ = create_publisher<driftmodel_msg::msg::PolicyInput>(
-      "/dagger/policy_input", rclcpp::QoS(1).best_effort());
+      "/dagger/policy_input", rclcpp::QoS(1));
 
     process_timer_ = create_wall_timer(
       std::chrono::milliseconds(2),
@@ -190,7 +191,6 @@ private:
       ++published_;
     }
 
-    // Retain only samples that could still match a not-yet-processed fixed frame.
     const int64_t oldest_needed = fixed_pending_.empty() ?
       now_ns - kSyncWaitNs - kRotatingToleranceNs :
       fixed_pending_.front().receive_ns - kRotatingToleranceNs;

@@ -10,7 +10,7 @@
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>
   <depend>driftmodel_msg</depend>
-  <depend>opencv</depend>
+  <depend>libopencv-dev</depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>
