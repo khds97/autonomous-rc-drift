@@ -99,7 +99,7 @@ def main():
     start_iso = datetime.fromtimestamp(start_ns / 1e9).astimezone().isoformat()
     session_id = datetime.fromtimestamp(start_ns / 1e9).strftime(
         'session_%Y%m%d_%H%M%S_%f')
-    session_dir = os.path.abspath(os.path.join(args.output_dir, session_id))
+    session_dir = os.path.abspath(os.path.join(os.path.expanduser(args.output_dir), session_id))
     os.makedirs(session_dir, exist_ok=False)
 
     metadata = {
