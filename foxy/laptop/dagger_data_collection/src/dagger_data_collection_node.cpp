@@ -100,7 +100,7 @@ public:
         seen_.rotating = true;
         const auto steady_ns = steadyNowNs();
         if (inference_enabled_) {
-          appendBounded(rotating_, TimedValue<sensor_msgs::msg::CompressedImage::ConstSharedPtr>{
+          appendBounded(rotating_buffer_, TimedValue<sensor_msgs::msg::CompressedImage::ConstSharedPtr>{
             steady_ns, msg}, 32);
         }
         if (!record_enabled_ || !recording_started_) return;
@@ -125,7 +125,7 @@ public:
             static_cast<float>(msg->angular_velocity.x),
             static_cast<float>(msg->angular_velocity.y),
             static_cast<float>(msg->angular_velocity.z)}};
-          appendBounded(imu_, TimedValue<std::array<float, 6>>{steady_ns, values}, 256);
+          appendBounded(imu_buffer_, TimedValue<std::array<float, 6>>{steady_ns, values}, 256);
         }
         if (!record_enabled_ || !recording_started_) return;
         const auto receive_ns = get_clock()->now().nanoseconds();
@@ -148,7 +148,7 @@ public:
           std::array<float, 7> values{{
             msg->rpm, static_cast<float>(msg->tire_pwm), msg->fl_speed,
             msg->fr_speed, msg->rl_speed, msg->rr_speed, msg->current}};
-          appendBounded(sensors_, TimedValue<std::array<float, 7>>{steady_ns, values}, 64);
+          appendBounded(sensors_buffer_, TimedValue<std::array<float, 7>>{steady_ns, values}, 64);
         }
         if (!record_enabled_ || !recording_started_) return;
         const auto receive_ns = get_clock()->now().nanoseconds();
@@ -378,9 +378,9 @@ private:
       if (now_ns - fixed.receive_ns < kSyncWaitNs) break;
       fixed_pending_.pop_front();
 
-      const auto * rotating = nearest(rotating_, fixed.receive_ns, kRotatingToleranceNs);
-      const auto * imu = nearest(imu_, fixed.receive_ns, kImuToleranceNs);
-      const auto * sensors = nearest(sensors_, fixed.receive_ns, kSensorsToleranceNs);
+      const auto * rotating = nearest(rotating_buffer_, fixed.receive_ns, kRotatingToleranceNs);
+      const auto * imu = nearest(imu_buffer_, fixed.receive_ns, kImuToleranceNs);
+      const auto * sensors = nearest(sensors_buffer_, fixed.receive_ns, kSensorsToleranceNs);
       if (rotating == nullptr || imu == nullptr || sensors == nullptr) {
         ++dropped_unsynchronized_;
         continue;
@@ -403,9 +403,9 @@ private:
     const int64_t oldest_needed = fixed_pending_.empty() ?
       now_ns - kSyncWaitNs - kRotatingToleranceNs :
       fixed_pending_.front().receive_ns - kRotatingToleranceNs;
-    pruneOld(rotating_, oldest_needed);
-    pruneOld(imu_, oldest_needed);
-    pruneOld(sensors_, oldest_needed);
+    pruneOld(rotating_buffer_, oldest_needed);
+    pruneOld(imu_buffer_, oldest_needed);
+    pruneOld(sensors_buffer_, oldest_needed);
 
     if (now_ns - last_inference_report_ns_ >= 5000000000LL) {
       RCLCPP_INFO(get_logger(),
@@ -482,9 +482,9 @@ private:
   bool recording_started_{false};
 
   std::deque<TimedValue<sensor_msgs::msg::CompressedImage::ConstSharedPtr>> fixed_pending_;
-  std::deque<TimedValue<sensor_msgs::msg::CompressedImage::ConstSharedPtr>> rotating_;
-  std::deque<TimedValue<std::array<float, 6>>> imu_;
-  std::deque<TimedValue<std::array<float, 7>>> sensors_;
+  std::deque<TimedValue<sensor_msgs::msg::CompressedImage::ConstSharedPtr>> rotating_buffer_;
+  std::deque<TimedValue<std::array<float, 6>>> imu_buffer_;
+  std::deque<TimedValue<std::array<float, 7>>> sensors_buffer_;
   uint64_t published_{0};
   uint64_t dropped_unsynchronized_{0};
   uint64_t dropped_decode_{0};
