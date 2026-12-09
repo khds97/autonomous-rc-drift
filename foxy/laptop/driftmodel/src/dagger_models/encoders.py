@@ -48,13 +48,22 @@ class CameraEncoder(nn.Module):
 
 
 class SensorEncoder(nn.Module):
-    """Encode concatenated IMU (6) and vehicle telemetry (7) values."""
+    """Encode concatenated IMU (6) and vehicle telemetry (7) values.
 
-    def __init__(self, imu_dim=6, vehicle_dim=7, output_dim=64):
+    masked_vehicle_inputs lists vehicle columns that are set to zero before the
+    network sees them, so a signal can be left out without changing the data layout.
+    """
+
+    def __init__(self, imu_dim=6, vehicle_dim=7, output_dim=64, masked_vehicle_inputs=()):
         super().__init__()
         self.imu_dim = int(imu_dim)
         self.vehicle_dim = int(vehicle_dim)
         input_dim = self.imu_dim + self.vehicle_dim
+
+        vehicle_mask = torch.ones(self.vehicle_dim)
+        for index in masked_vehicle_inputs:
+            vehicle_mask[index] = 0.0
+        self.register_buffer("vehicle_mask", vehicle_mask)
 
         self.network = nn.Sequential(
             nn.Linear(input_dim, 64),
@@ -79,5 +88,5 @@ class SensorEncoder(nn.Module):
         if imu.shape[0] != vehicle.shape[0]:
             raise ValueError("IMU and vehicle batch sizes must match")
 
-        sensor_values = torch.cat((imu, vehicle), dim=1)
+        sensor_values = torch.cat((imu, vehicle * self.vehicle_mask), dim=1)
         return self.network(sensor_values)

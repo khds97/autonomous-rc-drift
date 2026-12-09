@@ -5,6 +5,9 @@ from torch import nn
 
 from .encoders import CameraEncoder, SensorEncoder
 
+# Position of tire_pwm in the vehicle vector (rpm, tire_pwm, fl_speed, ...).
+TIRE_PWM_INDEX = 1
+
 
 class DAggerPolicy(nn.Module):
     """Predict continuous steering and throttle expert targets.
@@ -22,6 +25,12 @@ class DAggerPolicy(nn.Module):
     the rotating-camera servo. The rotating image provides visual context;
     PWM is not treated as a direct measurement of camera angle.
 
+    tire_pwm contains the operator's steering input, so it can leak the label
+    into the input. use_tire_pwm=False hides it from the network (the input
+    column stays in place, it is only zeroed) for an ablation run. The
+    dagger_learning tool tire_pwm_ablation.py measures the effect on the
+    numeric inputs.
+
     Returns:
       float tensor (B, 2), ordered as steer_voltage, throttle_voltage.
       Outputs are unbounded regression values; target scaling and any
@@ -33,6 +42,7 @@ class DAggerPolicy(nn.Module):
         camera_feature_dim=128,
         sensor_feature_dim=64,
         fusion_hidden_dim=256,
+        use_tire_pwm=True,
     ):
         super().__init__()
 
@@ -42,6 +52,7 @@ class DAggerPolicy(nn.Module):
             imu_dim=6,
             vehicle_dim=7,
             output_dim=sensor_feature_dim,
+            masked_vehicle_inputs=() if use_tire_pwm else (TIRE_PWM_INDEX,),
         )
 
         fused_dim = camera_feature_dim * 2 + sensor_feature_dim

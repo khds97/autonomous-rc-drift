@@ -8,6 +8,7 @@ install(PROGRAMS
   src/dataset_builder.py
   src/dataset_loader.py
   src/dataset_validator.py
+  src/tire_pwm_ablation.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

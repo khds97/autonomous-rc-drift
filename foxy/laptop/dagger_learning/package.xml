@@ -10,6 +10,7 @@
   <exec_depend>rc_interface</exec_depend>
   <exec_depend>dagger_data_collection</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-sklearn</exec_depend>
   <exec_depend>python3-opencv</exec_depend>
   <export>
     <build_type>ament_cmake</build_type>
