@@ -1,14 +1,18 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <fstream>
 #include <functional>
 #include <iomanip>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include <opencv2/core.hpp>
@@ -49,6 +53,15 @@ struct TimedValue
 
 class DaggerDataCollectionNode : public rclcpp::Node
 {
+private:
+  struct InferenceJob
+  {
+    sensor_msgs::msg::CompressedImage::ConstSharedPtr fixed;
+    sensor_msgs::msg::CompressedImage::ConstSharedPtr rotating;
+    std::array<float, 6> imu{};
+    std::array<float, 7> vehicle{};
+  };
+
 public:
   DaggerDataCollectionNode()
   : Node("dagger_data_collection"),
@@ -183,6 +196,7 @@ public:
       process_timer_ = create_wall_timer(
         std::chrono::milliseconds(2),
         std::bind(&DaggerDataCollectionNode::processPending, this));
+      inference_worker_ = std::thread(&DaggerDataCollectionNode::inferenceWorker, this);
       RCLCPP_INFO(get_logger(),
         "Live policy input enabled; publishing 160x120 grayscale inputs on /dagger/policy_input");
     }
@@ -190,6 +204,13 @@ public:
 
   ~DaggerDataCollectionNode() override
   {
+    {
+      std::lock_guard<std::mutex> lock(inference_mutex_);
+      inference_stopping_ = true;
+    }
+    inference_condition_.notify_all();
+    if (inference_worker_.joinable()) inference_worker_.join();
+
     if (writer_) {
       writer_->stop();
       writeStats();
@@ -386,18 +407,20 @@ private:
         continue;
       }
 
-      driftmodel_msg::msg::PolicyInput output;
-      output.header = fixed.value->header;
-      output.imu = imu->value;
-      output.vehicle = sensors->value;
-      if (!decodeAndResize(*fixed.value, output.fixed_image) ||
-        !decodeAndResize(*rotating->value, output.rotating_image))
+      InferenceJob job;
+      job.fixed = fixed.value;
+      job.rotating = rotating->value;
+      job.imu = imu->value;
+      job.vehicle = sensors->value;
       {
-        ++dropped_decode_;
-        continue;
+        std::lock_guard<std::mutex> lock(inference_mutex_);
+        if (inference_jobs_.size() >= 4) {
+          inference_jobs_.pop_front();
+          ++dropped_inference_queue_;
+        }
+        inference_jobs_.push_back(std::move(job));
       }
-      input_pub_->publish(std::move(output));
-      ++published_;
+      inference_condition_.notify_one();
     }
 
     const int64_t oldest_needed = fixed_pending_.empty() ?
@@ -409,11 +432,13 @@ private:
 
     if (now_ns - last_inference_report_ns_ >= 5000000000LL) {
       RCLCPP_INFO(get_logger(),
-        "policy input published=%lu dropped_unsynced=%lu dropped_decode=%lu dropped_fixed_queue=%lu",
-        static_cast<unsigned long>(published_),
+        "policy input published=%lu dropped_unsynced=%lu dropped_decode=%lu "
+        "dropped_fixed_queue=%lu dropped_inference_queue=%lu",
+        static_cast<unsigned long>(published_.load()),
         static_cast<unsigned long>(dropped_unsynchronized_),
-        static_cast<unsigned long>(dropped_decode_),
-        static_cast<unsigned long>(dropped_fixed_));
+        static_cast<unsigned long>(dropped_decode_.load()),
+        static_cast<unsigned long>(dropped_fixed_),
+        static_cast<unsigned long>(dropped_inference_queue_.load()));
       last_inference_report_ns_ = now_ns;
     }
   }
@@ -422,6 +447,36 @@ private:
   static void pruneOld(std::deque<TimedValue<T>> & buffer, int64_t cutoff_ns)
   {
     while (!buffer.empty() && buffer.front().receive_ns < cutoff_ns) buffer.pop_front();
+  }
+
+  void inferenceWorker()
+  {
+    while (true) {
+      InferenceJob job;
+      {
+        std::unique_lock<std::mutex> lock(inference_mutex_);
+        inference_condition_.wait(lock, [this]() {
+          return inference_stopping_ || !inference_jobs_.empty();
+        });
+        if (inference_stopping_ && inference_jobs_.empty()) return;
+        job = std::move(inference_jobs_.front());
+        inference_jobs_.pop_front();
+      }
+
+      driftmodel_msg::msg::PolicyInput output;
+      output.header = job.fixed->header;
+      output.imu = job.imu;
+      output.vehicle = job.vehicle;
+      if (!decodeAndResize(*job.fixed, output.fixed_image) ||
+        !decodeAndResize(*job.rotating, output.rotating_image))
+      {
+        ++dropped_decode_;
+        continue;
+      }
+
+      input_pub_->publish(std::move(output));
+      ++published_;
+    }
   }
 
   void reportRates()
@@ -485,10 +540,16 @@ private:
   std::deque<TimedValue<sensor_msgs::msg::CompressedImage::ConstSharedPtr>> rotating_buffer_;
   std::deque<TimedValue<std::array<float, 6>>> imu_buffer_;
   std::deque<TimedValue<std::array<float, 7>>> sensors_buffer_;
-  uint64_t published_{0};
+  std::deque<InferenceJob> inference_jobs_;
+  std::mutex inference_mutex_;
+  std::condition_variable inference_condition_;
+  std::thread inference_worker_;
+  bool inference_stopping_{false};
+  std::atomic<uint64_t> published_{0};
   uint64_t dropped_unsynchronized_{0};
-  uint64_t dropped_decode_{0};
+  std::atomic<uint64_t> dropped_decode_{0};
   uint64_t dropped_fixed_{0};
+  std::atomic<uint64_t> dropped_inference_queue_{0};
   int64_t last_inference_report_ns_{steadyNowNs()};
 
   // Set by the subscription callbacks, also before recording starts.
