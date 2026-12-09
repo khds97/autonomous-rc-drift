@@ -80,13 +80,24 @@ def main():
         y_pred = np.concatenate(predictions, axis=0)
         error = y_pred - y_true
         names = ("steer_voltage", "throttle_voltage")
-        metrics = {
-            name: {"mae": float(np.mean(np.abs(error[:, i]))),
-                   "rmse": float(np.sqrt(np.mean(error[:, i] ** 2))),
-                   "target_mean": float(np.mean(y_true[:, i])),
-                   "prediction_mean": float(np.mean(y_pred[:, i]))}
-            for i, name in enumerate(names)
-        }
+        # Baseline: always output the training mean. A model that cannot beat it
+        # has learned nothing, which matters when most rows are the neutral stick.
+        baseline = np.asarray(stats["expert_action"]["mean"], dtype=np.float64)
+        baseline_error = baseline[np.newaxis, :] - y_true
+        metrics = {}
+        for i, name in enumerate(names):
+            rmse = float(np.sqrt(np.mean(error[:, i] ** 2)))
+            baseline_rmse = float(np.sqrt(np.mean(baseline_error[:, i] ** 2)))
+            metrics[name] = {
+                "mae": float(np.mean(np.abs(error[:, i]))),
+                "rmse": rmse,
+                "baseline_mae": float(np.mean(np.abs(baseline_error[:, i]))),
+                "baseline_rmse": baseline_rmse,
+                # Below 1.0 means better than the baseline.
+                "rmse_ratio_to_baseline": rmse / baseline_rmse if baseline_rmse > 0 else None,
+                "target_mean": float(np.mean(y_true[:, i])),
+                "prediction_mean": float(np.mean(y_pred[:, i])),
+            }
         os.makedirs(os.path.abspath(os.path.expanduser(args.output_dir)), exist_ok=True)
         output_dir = os.path.abspath(os.path.expanduser(args.output_dir))
         with open(os.path.join(output_dir, "test_metrics.json"), "w") as stream:
