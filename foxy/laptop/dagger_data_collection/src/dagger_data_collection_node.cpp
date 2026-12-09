@@ -59,6 +59,9 @@ public:
     start_time_ns_ = declare_parameter<int64_t>("start_time_ns", 0);
     record_enabled_ = declare_parameter<bool>("enable_recording", true);
     inference_enabled_ = declare_parameter<bool>("enable_inference", false);
+    if (!record_enabled_ && !inference_enabled_) {
+      throw std::runtime_error("At least one of enable_recording or enable_inference must be true");
+    }
 
     if (record_enabled_) {
       writer_ = std::make_unique<dagger_data_collection::AsyncWriter>(session_dir_);
