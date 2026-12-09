@@ -20,6 +20,9 @@ def mode_is_recording(mode):
 def generate_launch_description():
     mode = LaunchConfiguration("mode")
     checkpoint = LaunchConfiguration("checkpoint")
+    output_dir = LaunchConfiguration("output_dir")
+    serial_port = LaunchConfiguration("serial_port")
+    ready_timeout = LaunchConfiguration("ready_timeout")
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -30,6 +33,15 @@ def generate_launch_description():
             "checkpoint",
             default_value="",
             description="Trained best_policy.pt checkpoint required for infer/both"),
+        DeclareLaunchArgument(
+            "output_dir", default_value="dagger_data",
+            description="Root directory for recorded sessions"),
+        DeclareLaunchArgument(
+            "serial_port", default_value="/dev/ACMSTM32",
+            description="STM32 USB serial device used for expert labels"),
+        DeclareLaunchArgument(
+            "ready_timeout", default_value="30.0",
+            description="Seconds to wait for all sensor and STM32 streams"),
 
         # Recording modes use session_manager so the STM32 expert recorder,
         # shared START marker, shutdown, and dataset builder remain coordinated.
@@ -37,7 +49,12 @@ def generate_launch_description():
             package="dagger_learning",
             executable="session_manager.py",
             name="dagger_session_manager",
-            arguments=["--mode", mode],
+            arguments=[
+                "--mode", mode,
+                "--output-dir", output_dir,
+                "--serial-port", serial_port,
+                "--ready-timeout", ready_timeout,
+            ],
             output="screen",
             condition=mode_is_recording(mode),
         ),
