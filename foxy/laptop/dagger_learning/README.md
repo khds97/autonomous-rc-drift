@@ -13,7 +13,8 @@ mode through one launch file:
 
 ```bash
 # Record sensor + STM32 expert data, then build the dataset on shutdown.
-ros2 launch dagger_learning dagger.launch.py mode:=record
+ros2 launch dagger_learning dagger.launch.py mode:=record \
+  output_dir:=~/ros2_ws/dagger_data serial_port:=/dev/ACMSTM32
 
 # Live policy inference only (requires a trained checkpoint).
 ros2 launch dagger_learning dagger.launch.py mode:=infer \
