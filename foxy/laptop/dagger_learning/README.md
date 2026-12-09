@@ -95,6 +95,26 @@ Training writes `best_policy.pt`, `normalization.json`, and
 `training_history.json`. The model predicts
 `[steer_voltage, throttle_voltage]` in volts.
 
+PyTorch is not installed by the ROS dependencies; install it with pip on the
+laptop. The image encoder keeps a coarse 3x4 spatial grid of its last feature
+map, so the model can tell where things are in the frame.
+
+### Check `tire_pwm` before choosing the input
+
+`tire_pwm` is the gyro-corrected steering PWM and moves with the operator's
+steering, so it can leak the label. `tire_pwm_ablation.py` measures this on
+operator rows of a built session (lag correlation and a blocked
+cross-validation with and without the column):
+
+```bash
+ros2 run dagger_learning tire_pwm_ablation.py \
+  --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
+```
+
+It needs at least 300 operator rows and is only meaningful on a session where
+the car actually moved. Then compare two full trainings, with and without
+`--exclude-tire-pwm`, on the same split.
+
 ## 5. Evaluate on the held-out test split
 
 ```bash
@@ -106,6 +126,11 @@ ros2 run dagger_learning evaluate_policy.py \
 
 This writes `test_metrics.json` and `test_predictions.csv`. The test split
 is not used for training or normalization.
+
+Each output also reports a baseline that always predicts the training mean
+(`baseline_rmse`, `baseline_mae`) and `rmse_ratio_to_baseline`. A ratio near
+or above 1.0 means the model is no better than the baseline. This matters
+because most recorded rows can be the neutral stick position.
 
 ## 6. Test a real checkpoint on one recorded sample
 
