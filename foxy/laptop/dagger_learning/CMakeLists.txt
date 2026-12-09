@@ -16,9 +16,15 @@ install(PROGRAMS
   src/train_policy.py
   src/evaluate_policy.py
   src/policy_inference.py
+  src/policy_inference_node.py
+  src/policy_checkpoint_smoke_test.py
   src/model_smoke_test.py
   src/dataset_split_smoke_test.py
   DESTINATION lib/${PROJECT_NAME}
+)
+
+install(DIRECTORY launch
+  DESTINATION share/${PROJECT_NAME}
 )
 
 ament_package()

@@ -1,9 +1,10 @@
 # dagger_learning
 
-This package coordinates one DAgger recording session and builds the aligned
-training table after both asynchronous recorders have shut down cleanly.
+This package coordinates DAgger data collection, builds aligned samples, trains a
+two-camera multimodal policy, evaluates it on held-out data, and runs inference
+from either a recorded sample or live ROS 2 topics.
 
-## Run
+## 1. Record a session
 
 From a sourced ROS 2 Foxy laptop workspace:
 
@@ -21,30 +22,11 @@ Press Ctrl+C to stop. The session manager waits for both recorder writers to
 finish, then runs `dataset_builder.py`. The session is marked `completed`
 only when recording and dataset generation both succeed.
 
-## Start synchronization
+Start the Raspberry Pi sensor nodes and power the STM32 board before starting
+the session manager. Both recorders first wait for valid data and a shared
+START marker; samples received before START are discarded.
 
-Both recorders are started first, but neither stores anything until the session
-manager allows it:
-
-1. Each recorder writes a `READY` marker (`sensor_data/READY`, `expert_data/READY`)
-   once it is receiving data. The sensor recorder needs one message on each of
-   its four topics, the expert recorder one valid STM32 line.
-2. When both markers exist, the session manager writes `START` in the session
-   directory. It contains the laptop time in nanoseconds, which is also saved as
-   `recording_start_ns` in `metadata.yaml`.
-3. The recorders see `START` and begin recording. Data received before that is
-   discarded and not counted.
-
-If a recorder exits, or does not become ready within 30 s, the session is marked
-`failed` and nothing is recorded. The log names the recorder that is still
-waiting. Change the limit with `--ready-timeout <seconds>`. Start the Raspberry
-Pi nodes and power the STM32 board before the session manager.
-
-Besides the counters, `sensor_data/stats.yaml` has `max_gap_ms` for each stream:
-the largest step between two consecutive message stamps. A value far above the
-nominal period means messages were lost on the way from the Raspberry Pi.
-
-## Dataset generation
+## 2. Dataset generation and alignment
 
 The builder uses laptop-side `receive_ns` as the common alignment clock and
 uses each fixed-camera frame as one candidate sample. It independently selects
@@ -60,68 +42,137 @@ Default nearest-record tolerances:
 | Vehicle sensors | 20 ms |
 | STM32 expert control | 15 ms |
 
-Run the builder manually for an existing session, or override tolerances:
+The session manager runs the builder automatically. To rebuild a dataset:
 
 ```bash
 ros2 run dagger_learning dataset_builder.py --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
-ros2 run dagger_learning dataset_builder.py --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS --expert-tolerance-ms 10
 ```
 
-## Checking `tire_pwm` as a model input
+## 3. Create train / validation / test splits
 
-`tire_pwm` is the gyro-corrected steering signal and contains the operator's steering
-input, so a model that sees it may copy the label. This tool measures how much it tells
-about the steering label, using only the numeric columns of built sessions:
+Use one or more completed session directories. With three or more sessions,
+whole sessions are assigned to separate splits. With one or two sessions,
+chronological splits use an embargo gap to reduce adjacent-frame leakage.
+Only operator-driven samples (`mode_flag == 0`) are included as expert labels.
 
 ```bash
-ros2 run dagger_learning tire_pwm_ablation.py --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
+ros2 run dagger_learning dataset_split.py \
+  --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
 ```
 
-It prints the correlation between `tire_pwm` and the steering label at several lags, and
-the cross-validated error of a small model that predicts steering and throttle from the IMU
-and vehicle sensors with and without `tire_pwm`. Several `--session-dir` options can be
-combined. Only operator-driven samples (`mode_flag` = 0) are used, because in laptop mode
-the voltages are the model's own commands. The camera images are not used, and the rotating
-camera turns with the steering servo, so a clean result here does not rule out a leak
-through the images.
+Repeat `--session-dir` for additional sessions. The default manifest is
+written to the first session's `dataset/split.json`. For a single session,
+the default embargo is 30 samples on each side of both split boundaries.
 
-To repeat the comparison with the full policy, build it with
-`DAggerPolicy(use_tire_pwm=False)`. The `tire_pwm` column is then zeroed before the sensor
-encoder, and the rest of the data pipeline stays unchanged.
+## 4. Train the policy
 
-## Output
-
-```text
-session_.../
-├── metadata.yaml
-├── sensor_data/                 # Original raw recordings; unchanged
-├── expert_data/                 # Original STM32 telemetry; unchanged
-└── dataset/
-    ├── samples.csv              # Aligned training samples and labels
-    └── validation.yaml          # Counts, tolerances, and rejected samples
+```bash
+ros2 run dagger_learning train_policy.py \
+  --split-manifest ~/dagger_data/session_YYYYMMDD_HHMMSS/dataset/split.json \
+  --output-dir ~/dagger_data/models/drift_policy
 ```
 
-Camera payloads remain in the original `data.bin` files. The sample table
-contains byte offsets and lengths, so a training loader can retrieve compressed
-frames without duplicating image data. Each sample also contains the matched
-IMU/sensor values, expert labels, source row indexes, and signed time deltas.
+Optional settings include `--epochs`, `--batch-size`, `--learning-rate`,
+`--patience`, `--seed`, and `--exclude-tire-pwm`. The default model uses
+both grayscale cameras, six IMU values, and seven vehicle values (including
+gyro-corrected `tire_pwm`). Use `--exclude-tire-pwm` to ablate that direct
+vehicle input; it does not remove steering information visible in the
+steering-linked rotating camera.
 
+Training writes:
 
-## Inference API
+- `best_policy.pt`: best validation checkpoint, including model weights and normalization.
+- `normalization.json`: training-split means and standard deviations.
+- `training_history.json`: epoch losses and selected checkpoint epoch.
 
-`policy_inference.py` provides `DAggerPolicyRunner` for loading a checkpoint
-and predicting from JPEG bytes (or grayscale/BGR NumPy frames), a six-value
-IMU vector, and a seven-value vehicle vector:
+The model predicts `[steer_voltage, throttle_voltage]` in volts.
 
-```python
-from policy_inference import DAggerPolicyRunner
+## 5. Evaluate on the held-out test split
 
-policy = DAggerPolicyRunner("~/ros2_ws/dagger_data/models/drift_policy/best_policy.pt")
-action = policy.predict(fixed_jpeg, rotating_jpeg, imu_values, vehicle_values)
-print(action["steer_voltage"], action["throttle_voltage"])
+```bash
+ros2 run dagger_learning evaluate_policy.py \
+  --split-manifest ~/dagger_data/session_YYYYMMDD_HHMMSS/dataset/split.json \
+  --checkpoint ~/dagger_data/models/drift_policy/best_policy.pt \
+  --output-dir ~/dagger_data/models/drift_policy/test
 ```
 
-The wrapper is independent of ROS 2 message types so the inference core can be
-tested separately from topic subscriptions and actuator publishing. A live
-ROS 2 control node should only be added after its topic/QoS and actuator
-safety interface are defined and validated.
+This writes `test_metrics.json` (MAE/RMSE for steering and throttle) and
+`test_predictions.csv` (target and predicted values for every held-out sample).
+The test split is not used for training or normalization.
+
+## 6. Test a real checkpoint on one recorded sample
+
+This verifies checkpoint loading, image decoding, normalization, and a complete
+single-sample prediction using the actual session files:
+
+```bash
+ros2 run dagger_learning policy_checkpoint_smoke_test.py \
+  --checkpoint ~/dagger_data/models/drift_policy/best_policy.pt \
+  --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS \
+  --index 0
+```
+
+The output includes the expert target, predicted voltages, absolute error, and
+whether both predictions fall inside the STM32 DAC range (0.0–3.3 V).
+
+## 7. Live ROS 2 inference (prediction topic only)
+
+Start the Raspberry Pi camera, IMU, and vehicle sensor publishers, source the
+laptop workspace, and run:
+
+```bash
+ros2 launch dagger_learning policy_inference.launch.py \
+  checkpoint:=/home/ubuntu/ros2_ws/dagger_data/models/drift_policy/best_policy.pt
+```
+
+For every fixed-camera frame, the node selects the nearest laptop-receive-time
+rotating-camera, IMU, and vehicle-sensor samples within the same default
+tolerances used by the dataset builder (50/10/20 ms). Frames without all
+required synchronized inputs are dropped and reported on the status topic.
+
+Published topics:
+
+| Topic | Type | Data |
+| --- | --- | --- |
+| `/dagger/policy_action` | `std_msgs/Float32MultiArray` | `[steer_voltage, throttle_voltage]` |
+| `/dagger/policy_status` | `std_msgs/String` | `ok`, dropped-frame reason, or inference error |
+
+Inspect output:
+
+```bash
+ros2 topic echo /dagger/policy_action
+ros2 topic echo /dagger/policy_status
+ros2 topic hz /dagger/policy_action
+```
+
+**Safety boundary:** this node only publishes predictions. It does not open the
+STM32 serial port, transmit commands, switch control modes, or actuate the car.
+Do not connect its output to the actuator path until offline metrics, live
+input synchronization, output range, manual override, and a separate
+fail-safe control interface have been validated.
+
+## 8. Development smoke tests
+
+These tests do not require a recorded session or a trained checkpoint:
+
+```bash
+ros2 run dagger_learning dataset_split_smoke_test.py
+ros2 run dagger_learning model_smoke_test.py
+ros2 run dagger_learning torch_dataset_smoke_test.py --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
+```
+
+The checkpoint smoke test in section 6 additionally requires a real trained
+checkpoint and a built session.
+
+## Data schema
+
+Each training sample contains:
+
+- Fixed grayscale JPEG and steering-linked rotating grayscale JPEG.
+- IMU: `[accel_x, accel_y, accel_z, gyro_x, gyro_y, gyro_z]`.
+- Vehicle: `[rpm, tire_pwm, fl_speed, fr_speed, rl_speed, rr_speed, current]`.
+- Expert target: `[steer_voltage, throttle_voltage]`.
+
+Images remain in the original `sensor_data/*/data.bin` files. The aligned
+`dataset/samples.csv` table stores byte offsets and lengths, so image payloads
+are not duplicated. Original sensor and expert recordings are retained.
