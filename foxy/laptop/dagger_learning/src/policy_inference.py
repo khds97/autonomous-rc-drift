@@ -36,9 +36,10 @@ class DAggerPolicyRunner(object):
             raise TypeError("Image input must be JPEG bytes or a NumPy array")
         if image is None or image.ndim != 2:
             raise ValueError("Camera input must decode to a grayscale image")
-        image = cv2.resize(
-            image, (self.image_width, self.image_height),
-            interpolation=cv2.INTER_AREA)
+        if image.shape[1] != self.image_width or image.shape[0] != self.image_height:
+            image = cv2.resize(
+                image, (self.image_width, self.image_height),
+                interpolation=cv2.INTER_AREA)
         image = np.ascontiguousarray(image.astype(np.float32) / 255.0)
         return torch.from_numpy(image).unsqueeze(0).unsqueeze(0)
 
