@@ -4,27 +4,38 @@ This package coordinates DAgger data collection, builds aligned samples, trains 
 two-camera multimodal policy, evaluates it on held-out data, and runs inference
 from either a recorded sample or the live C++ sensor bridge.
 
-## 1. Record a session
+## 1. Unified live input and recording
 
-From a sourced ROS 2 Foxy laptop workspace:
-
-```bash
-ros2 run dagger_learning session_manager.py
-```
-
-Optional recording arguments:
+One C++ node subscribes to the four raw sensor topics exactly once. It can
+write the asynchronous sensor recording, prepare synchronized policy inputs,
+or do both. The Python process is limited to PyTorch inference. Select the
+mode through one launch file:
 
 ```bash
-ros2 run dagger_learning session_manager.py --output-dir ~/dagger_data --serial-port /dev/ACMSTM32
+# Record sensor + STM32 expert data, then build the dataset on shutdown.
+ros2 launch dagger_learning dagger.launch.py mode:=record
+
+# Live policy inference only (requires a trained checkpoint).
+ros2 launch dagger_learning dagger.launch.py mode:=infer \
+  checkpoint:=~/ros2_ws/dagger_data/models/drift_policy/best_policy.pt
+
+# Record + live inference from the same C++ sensor subscriptions.
+ros2 launch dagger_learning dagger.launch.py mode:=both \
+  checkpoint:=~/ros2_ws/dagger_data/models/drift_policy/best_policy.pt
 ```
 
-Press Ctrl+C to stop. The session manager waits for both recorder writers to
-finish, then runs `dataset_builder.py`. The session is marked `completed`
-only when recording and dataset generation both succeed.
+For `record` and `both`, the launch starts `session_manager.py`, which
+coordinates the C++ sensor writer and STM32 expert recorder with a shared
+START marker. Ctrl+C stops both recorders, drains the asynchronous queues,
+and builds the dataset. For `infer`, the launch starts the same C++ sensor
+node without a writer or session manager. In `both`, the C++ node performs
+recording and policy-input preparation from the same callbacks; it does not
+subscribe to the raw topics twice.
 
-Start the Raspberry Pi sensor nodes and power the STM32 board before starting
-the session manager. Both recorders first wait for valid data and a shared
-START marker; samples received before START are discarded.
+Start the Raspberry Pi sensor publishers before launching. Power the STM32
+board for `record` and `both`. The `checkpoint` argument is required for
+`infer` and `both`. Predictions are published for observation only and are
+not sent to the STM32 actuator interface.
 
 ## 2. Dataset generation and alignment
 
@@ -107,33 +118,20 @@ ros2 run dagger_learning policy_checkpoint_smoke_test.py \
 This verifies checkpoint loading, image decoding, normalization, and one
 complete prediction using a real recorded sample.
 
-## 7. Live ROS 2 inference
+## 7. Live policy input and inference
 
-The laptop launches two processes:
+The unified `dagger_data_collection_node` is the only process that subscribes
+to the raw camera, IMU, and vehicle topics. When inference is enabled, it
+synchronizes around each fixed-camera frame using laptop receive-time,
+decodes both grayscale JPEG images in C++, resizes them to 160x120, and
+publishes `driftmodel_msg/msg/PolicyInput` on `/dagger/policy_input`.
+The Python `policy_inference_node.py` subscribes only to that compact message
+and publishes predictions.
 
-1. `policy_input_bridge_node` (C++): subscribes to the two compressed camera
-   topics, `/imu/data_raw`, and `/sensors`; timestamps arrivals with the
-   laptop's monotonic clock; aligns the nearest samples around each fixed frame;
-   decodes and downsizes both grayscale images to 160x120; and publishes one
-   compact `driftmodel_msg/msg/PolicyInput` message.
-2. `policy_inference_node.py` (Python): subscribes only to
-   `/dagger/policy_input`, runs the PyTorch model, and publishes the predicted
-   steering/throttle voltages.
-
-Build the laptop workspace after adding the message and C++ bridge, then run:
-
-```bash
-ros2 launch dagger_learning policy_inference.launch.py \
-  checkpoint:=/home/ubuntu/ros2_ws/dagger_data/models/drift_policy/best_policy.pt
-```
-
-The bridge uses the same receive-time matching tolerances as the dataset path:
-rotating camera 50 ms, IMU 10 ms, vehicle sensors 20 ms. It waits up to 50 ms
-for samples that arrive just after the fixed frame. Frames without all required
-inputs or with invalid JPEG data are dropped. The bridge reports published and
-dropped counts every five seconds.
-
-Published topics:
+The same C++ callbacks enqueue raw sensor records to the asynchronous writer
+when recording is enabled. This is the key difference from the former
+two-process design: `mode:=both` does not create a second set of DDS
+subscriptions to the raw sensor topics.
 
 | Topic | Type | Data |
 | --- | --- | --- |
@@ -141,18 +139,18 @@ Published topics:
 | `/dagger/policy_action` | `std_msgs/Float32MultiArray` | `[steer_voltage, throttle_voltage]` |
 | `/dagger/policy_status` | `std_msgs/String` | `ok` or inference error |
 
-The Python inference process no longer subscribes directly to the four raw
-sensor topics. Image reception, synchronization, JPEG decoding, and resizing
-are handled by the C++ bridge. This reduces Python ROS callback work and DDS
-message fan-in; it does not by itself prove real-time performance. End-to-end
-latency and sustained output rate must still be measured on the laptop with the
-Raspberry Pi publishers running.
+Synchronization tolerances are rotating camera 50 ms, IMU 10 ms, and vehicle
+sensors 20 ms, with up to 50 ms waiting for samples arriving after the fixed
+frame. Frames without all required inputs or with invalid JPEG data are
+dropped. These receive-time tolerances are not a claim of sensor-header-time
+synchronization; end-to-end timing and sustained output rate still require
+measurement on the laptop.
 
-**Safety boundary:** this node only publishes predictions. It does not open the
-STM32 serial port, transmit commands, switch control modes, or actuate the car.
-Do not connect its output to the actuator path until offline metrics, live
-input synchronization, output range, manual override, and a separate
-fail-safe control interface have been validated.
+**Safety boundary:** this node only publishes predictions. It does not open
+the STM32 serial port, transmit commands, switch control modes, or actuate the
+car. Keep policy output disconnected from the actuator path until offline
+metrics, live input synchronization, output range, manual override, and a
+separate fail-safe control interface have been validated.
 
 ## 8. Development smoke tests
 
