@@ -85,6 +85,9 @@ def read_writer_status(path):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        '--mode', choices=('record', 'both'), default='record',
+        help='record sensor/expert data, optionally publishing live policy inputs')
     parser.add_argument('--output-dir', default='dagger_data')
     parser.add_argument('--serial-port', default='/dev/ACMSTM32')
     parser.add_argument(
@@ -124,7 +127,12 @@ def main():
     commands = {
         'sensor': [
             'ros2', 'run', 'dagger_data_collection',
-            'dagger_data_collection_node'] + common,
+            'dagger_data_collection_node'] + common + [
+                '--ros-args',
+                '-p', 'enable_recording:=true',
+                '-p', 'enable_inference:={}'.format(
+                    'true' if args.mode == 'both' else 'false'),
+            ],
         'expert': [
             'ros2', 'run', 'rc_interface', 'interface_node.py',
             '--ros-args',
