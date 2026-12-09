@@ -2,7 +2,7 @@
 
 This package coordinates DAgger data collection, builds aligned samples, trains a
 two-camera multimodal policy, evaluates it on held-out data, and runs inference
-from either a recorded sample or the live C++ sensor bridge.
+from either a recorded sample or the unified C++ sensor input node.
 
 ## 1. Unified live input and recording
 
@@ -124,8 +124,8 @@ complete prediction using a real recorded sample.
 The unified `dagger_data_collection_node` is the only process that subscribes
 to the raw camera, IMU, and vehicle topics. When inference is enabled, it
 synchronizes around each fixed-camera frame using laptop receive-time,
-decodes both grayscale JPEG images in C++, resizes them to 160x120, and
-publishes `driftmodel_msg/msg/PolicyInput` on `/dagger/policy_input`.
+queues matched frames for a dedicated C++ worker thread to decode both
+grayscale JPEG images and resize them to 160x120, then publishes `driftmodel_msg/msg/PolicyInput` on `/dagger/policy_input`.
 The Python `policy_inference_node.py` subscribes only to that compact message
 and publishes predictions.
 
