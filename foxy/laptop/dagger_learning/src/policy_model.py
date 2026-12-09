@@ -5,6 +5,16 @@ import torch.nn as nn
 
 
 class ImageEncoder(nn.Module):
+    """Small CNN that keeps a coarse spatial layout of the image.
+
+    The last feature map is pooled to a 3x4 grid instead of one value per
+    channel. Steering depends on where things are in the frame, and a global
+    average would throw that position away.
+    """
+
+    POOL_ROWS = 3
+    POOL_COLS = 4
+
     def __init__(self, output_dim=64):
         super(ImageEncoder, self).__init__()
         self.features = nn.Sequential(
@@ -15,10 +25,10 @@ class ImageEncoder(nn.Module):
             nn.ReLU(inplace=True),
             nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1),
             nn.ReLU(inplace=True),
-            nn.AdaptiveAvgPool2d((1, 1)),
+            nn.AdaptiveAvgPool2d((self.POOL_ROWS, self.POOL_COLS)),
         )
         self.projection = nn.Sequential(
-            nn.Linear(64, output_dim),
+            nn.Linear(64 * self.POOL_ROWS * self.POOL_COLS, output_dim),
             nn.ReLU(inplace=True),
         )
 
