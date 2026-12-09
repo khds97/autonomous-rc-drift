@@ -33,6 +33,23 @@ node without a writer or session manager. In `both`, the C++ node performs
 recording and policy-input preparation from the same callbacks; it does not
 subscribe to the raw topics twice.
 
+The launch stops with an error message if `mode` is not `record`, `infer` or
+`both`, or if `checkpoint` is missing for `infer` and `both`. The session manager
+is given up to 300 s to shut down, because it has to drain the recorders and
+build the dataset after Ctrl+C.
+
+### Start synchronization
+
+Recording starts only when both recorders are ready. The C++ node writes
+`sensor_data/READY` once every sensor topic has delivered a message, and the
+STM32 recorder writes its own `READY` after the first valid line. Then
+`session_manager.py` writes a shared `START` file, stores `recording_start_ns`
+in `metadata.yaml`, and each recorder discards anything older. If a recorder
+does not become ready within `ready_timeout` (default 30 s), the session fails
+and the message names the recorder that did not report. After a session,
+`stats.yaml` lists `max_gap_ms` per stream; a large value means messages were
+lost between the Raspberry Pi and the laptop.
+
 Start the Raspberry Pi sensor publishers before launching. Power the STM32
 board for `record` and `both`. The `checkpoint` argument is required for
 `infer` and `both`. Predictions are published for observation only and are
