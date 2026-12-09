@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Evaluate a trained policy once on the held-out test split."""
+import argparse
+import csv
+import json
+import os
+import sys
+
+import numpy as np
+import torch
+from torch.utils.data import ConcatDataset, DataLoader, Subset
+
+from policy_model import DAggerPolicy
+from torch_dataset import TorchDAggerDataset
+
+
+def build_test_dataset(entries):
+    cache = {}
+    subsets = []
+    for entry in entries:
+        path = entry["session_dir"]
+        if path not in cache:
+            cache[path] = TorchDAggerDataset(path)
+        dataset = cache[path]
+        indices = [int(value) for value in entry["sample_indices"]]
+        if not indices or min(indices) < 0 or max(indices) >= len(dataset):
+            raise ValueError("Invalid test indices for {}".format(path))
+        subsets.append(Subset(dataset, indices))
+    if not subsets:
+        raise ValueError("Test split is empty")
+    combined = subsets[0] if len(subsets) == 1 else ConcatDataset(subsets)
+    return combined, cache
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--split-manifest", required=True)
+    parser.add_argument("--checkpoint", required=True)
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--batch-size", type=int, default=32)
+    args = parser.parse_args()
+    if args.batch_size <= 0:
+        parser.error("--batch-size must be positive")
+
+    cache = {}
+    try:
+        with open(os.path.expanduser(args.split_manifest), "r") as stream:
+            manifest = json.load(stream)
+        checkpoint = torch.load(os.path.expanduser(args.checkpoint), map_location="cpu")
+        dataset, cache = build_test_dataset(manifest["splits"]["test"])
+        loader = DataLoader(dataset, batch_size=args.batch_size,
+                            shuffle=False, num_workers=0)
+        stats = checkpoint["normalization"]
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model = DAggerPolicy(
+            use_tire_pwm=checkpoint.get("model_config", {}).get("use_tire_pwm", True))
+        model.load_state_dict(checkpoint["model_state_dict"])
+        model.to(device)
+        model.eval()
+
+        targets, predictions = [], []
+        with torch.no_grad():
+            for batch in loader:
+                imu_mean = torch.tensor(stats["imu"]["mean"], dtype=torch.float32)
+                imu_std = torch.tensor(stats["imu"]["std"], dtype=torch.float32)
+                vehicle_mean = torch.tensor(stats["vehicle"]["mean"], dtype=torch.float32)
+                vehicle_std = torch.tensor(stats["vehicle"]["std"], dtype=torch.float32)
+                action_mean = np.asarray(stats["expert_action"]["mean"], dtype=np.float64)
+                action_std = np.asarray(stats["expert_action"]["std"], dtype=np.float64)
+                imu = ((batch["imu"] - imu_mean) / imu_std).to(device)
+                vehicle = ((batch["vehicle"] - vehicle_mean) / vehicle_std).to(device)
+                output = model(batch["fixed_image"].to(device),
+                               batch["rotating_image"].to(device), imu, vehicle)
+                pred = output.cpu().numpy() * action_std + action_mean
+                truth = batch["expert_action"].numpy()
+                predictions.append(pred)
+                targets.append(truth)
+
+        y_true = np.concatenate(targets, axis=0)
+        y_pred = np.concatenate(predictions, axis=0)
+        error = y_pred - y_true
+        names = ("steer_voltage", "throttle_voltage")
+        metrics = {
+            name: {"mae": float(np.mean(np.abs(error[:, i]))),
+                   "rmse": float(np.sqrt(np.mean(error[:, i] ** 2))),
+                   "target_mean": float(np.mean(y_true[:, i])),
+                   "prediction_mean": float(np.mean(y_pred[:, i]))}
+            for i, name in enumerate(names)
+        }
+        os.makedirs(os.path.abspath(os.path.expanduser(args.output_dir)), exist_ok=True)
+        output_dir = os.path.abspath(os.path.expanduser(args.output_dir))
+        with open(os.path.join(output_dir, "test_metrics.json"), "w") as stream:
+            json.dump({"samples": int(len(y_true)), "metrics": metrics}, stream, indent=2)
+            stream.write("\n")
+        with open(os.path.join(output_dir, "test_predictions.csv"), "w", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["target_steer_voltage", "pred_steer_voltage",
+                             "target_throttle_voltage", "pred_throttle_voltage"])
+            for truth, pred in zip(y_true, y_pred):
+                writer.writerow([float(truth[0]), float(pred[0]),
+                                 float(truth[1]), float(pred[1])])
+        print(json.dumps({"status": "evaluated", "samples": int(len(y_true)),
+                          "metrics": metrics}, indent=2))
+        return 0
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        print("Evaluation failed: {}".format(exc), file=sys.stderr)
+        return 2
+    finally:
+        for dataset in cache.values():
+            dataset.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

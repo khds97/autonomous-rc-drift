@@ -105,3 +105,23 @@ Camera payloads remain in the original `data.bin` files. The sample table
 contains byte offsets and lengths, so a training loader can retrieve compressed
 frames without duplicating image data. Each sample also contains the matched
 IMU/sensor values, expert labels, source row indexes, and signed time deltas.
+
+
+## Inference API
+
+`policy_inference.py` provides `DAggerPolicyRunner` for loading a checkpoint
+and predicting from JPEG bytes (or grayscale/BGR NumPy frames), a six-value
+IMU vector, and a seven-value vehicle vector:
+
+```python
+from policy_inference import DAggerPolicyRunner
+
+policy = DAggerPolicyRunner("~/ros2_ws/dagger_data/models/drift_policy/best_policy.pt")
+action = policy.predict(fixed_jpeg, rotating_jpeg, imu_values, vehicle_values)
+print(action["steer_voltage"], action["throttle_voltage"])
+```
+
+The wrapper is independent of ROS 2 message types so the inference core can be
+tested separately from topic subscriptions and actuator publishing. A live
+ROS 2 control node should only be added after its topic/QoS and actuator
+safety interface are defined and validated.

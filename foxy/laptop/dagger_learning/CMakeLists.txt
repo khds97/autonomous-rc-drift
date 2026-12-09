@@ -11,6 +11,13 @@ install(PROGRAMS
   src/tire_pwm_ablation.py
   src/torch_dataset.py
   src/torch_dataset_smoke_test.py
+  src/dataset_split.py
+  src/policy_model.py
+  src/train_policy.py
+  src/evaluate_policy.py
+  src/policy_inference.py
+  src/model_smoke_test.py
+  src/dataset_split_smoke_test.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
