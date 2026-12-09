@@ -463,19 +463,29 @@ private:
         inference_jobs_.pop_front();
       }
 
-      driftmodel_msg::msg::PolicyInput output;
-      output.header = job.fixed->header;
-      output.imu = job.imu;
-      output.vehicle = job.vehicle;
-      if (!decodeAndResize(*job.fixed, output.fixed_image) ||
-        !decodeAndResize(*job.rotating, output.rotating_image))
-      {
-        ++dropped_decode_;
-        continue;
-      }
+      // An exception must not leave this thread: it would end the whole process
+      // and, in record+infer mode, the recording with it.
+      try {
+        driftmodel_msg::msg::PolicyInput output;
+        output.header = job.fixed->header;
+        output.imu = job.imu;
+        output.vehicle = job.vehicle;
+        if (!decodeAndResize(*job.fixed, output.fixed_image) ||
+          !decodeAndResize(*job.rotating, output.rotating_image))
+        {
+          ++dropped_decode_;
+          continue;
+        }
 
-      input_pub_->publish(std::move(output));
-      ++published_;
+        input_pub_->publish(std::move(output));
+        ++published_;
+      } catch (const std::exception & e) {
+        ++dropped_decode_;
+        // Log the first failure and then every 100th, so a repeating fault stays readable.
+        if (worker_errors_++ % 100 == 0) {
+          RCLCPP_ERROR(get_logger(), "Policy input preparation failed: %s", e.what());
+        }
+      }
     }
   }
 
@@ -548,6 +558,7 @@ private:
   std::atomic<uint64_t> published_{0};
   uint64_t dropped_unsynchronized_{0};
   std::atomic<uint64_t> dropped_decode_{0};
+  uint64_t worker_errors_{0};  // only touched by the inference worker thread
   uint64_t dropped_fixed_{0};
   std::atomic<uint64_t> dropped_inference_queue_{0};
   int64_t last_inference_report_ns_{steadyNowNs()};
