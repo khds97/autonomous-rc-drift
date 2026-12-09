@@ -1,0 +1,69 @@
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch_ros.actions import Node
+
+
+def mode_is(mode, expected):
+    return IfCondition(PythonExpression([
+        "'", mode, "' == '", expected, "'"
+    ]))
+
+
+def mode_is_recording(mode):
+    return IfCondition(PythonExpression([
+        "'", mode, "' == 'record' or '", mode, "' == 'both'"
+    ]))
+
+
+def generate_launch_description():
+    mode = LaunchConfiguration("mode")
+    checkpoint = LaunchConfiguration("checkpoint")
+
+    return LaunchDescription([
+        DeclareLaunchArgument(
+            "mode",
+            default_value="record",
+            description="record: save data; infer: live inference; both: save and infer"),
+        DeclareLaunchArgument(
+            "checkpoint",
+            default_value="",
+            description="Trained best_policy.pt checkpoint required for infer/both"),
+
+        # Recording modes use session_manager so the STM32 expert recorder,
+        # shared START marker, shutdown, and dataset builder remain coordinated.
+        Node(
+            package="dagger_learning",
+            executable="session_manager.py",
+            name="dagger_session_manager",
+            arguments=["--mode", mode],
+            output="screen",
+            condition=mode_is_recording(mode),
+        ),
+
+        # In infer-only mode there is no session manager or writer. The same
+        # C++ sensor node receives raw topics and publishes compact policy input.
+        Node(
+            package="dagger_data_collection",
+            executable="dagger_data_collection_node",
+            name="dagger_sensor_input",
+            output="screen",
+            parameters=[{
+                "enable_recording": False,
+                "enable_inference": True,
+            }],
+            condition=mode_is(mode, "infer"),
+        ),
+
+        Node(
+            package="dagger_learning",
+            executable="policy_inference_node.py",
+            name="dagger_policy_inference",
+            output="screen",
+            parameters=[{"checkpoint": checkpoint}],
+            condition=IfCondition(PythonExpression([
+                "'", mode, "' == 'infer' or '", mode, "' == 'both'"
+            ])),
+        ),
+    ])
