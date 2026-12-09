@@ -128,7 +128,6 @@ def main():
         'sensor': [
             'ros2', 'run', 'dagger_data_collection',
             'dagger_data_collection_node'] + common + [
-                '--ros-args',
                 '-p', 'enable_recording:=true',
                 '-p', 'enable_inference:={}'.format(
                     'true' if args.mode == 'both' else 'false'),
