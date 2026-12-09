@@ -2,7 +2,7 @@
 
 This package coordinates DAgger data collection, builds aligned samples, trains a
 two-camera multimodal policy, evaluates it on held-out data, and runs inference
-from either a recorded sample or live ROS 2 topics.
+from either a recorded sample or the live C++ sensor bridge.
 
 ## 1. Record a session
 
@@ -79,13 +79,9 @@ gyro-corrected `tire_pwm`). Use `--exclude-tire-pwm` to ablate that direct
 vehicle input; it does not remove steering information visible in the
 steering-linked rotating camera.
 
-Training writes:
-
-- `best_policy.pt`: best validation checkpoint, including model weights and normalization.
-- `normalization.json`: training-split means and standard deviations.
-- `training_history.json`: epoch losses and selected checkpoint epoch.
-
-The model predicts `[steer_voltage, throttle_voltage]` in volts.
+Training writes `best_policy.pt`, `normalization.json`, and
+`training_history.json`. The model predicts
+`[steer_voltage, throttle_voltage]` in volts.
 
 ## 5. Evaluate on the held-out test split
 
@@ -96,14 +92,10 @@ ros2 run dagger_learning evaluate_policy.py \
   --output-dir ~/dagger_data/models/drift_policy/test
 ```
 
-This writes `test_metrics.json` (MAE/RMSE for steering and throttle) and
-`test_predictions.csv` (target and predicted values for every held-out sample).
-The test split is not used for training or normalization.
+This writes `test_metrics.json` and `test_predictions.csv`. The test split
+is not used for training or normalization.
 
 ## 6. Test a real checkpoint on one recorded sample
-
-This verifies checkpoint loading, image decoding, normalization, and a complete
-single-sample prediction using the actual session files:
 
 ```bash
 ros2 run dagger_learning policy_checkpoint_smoke_test.py \
@@ -112,38 +104,49 @@ ros2 run dagger_learning policy_checkpoint_smoke_test.py \
   --index 0
 ```
 
-The output includes the expert target, predicted voltages, absolute error, and
-whether both predictions fall inside the STM32 DAC range (0.0–3.3 V).
+This verifies checkpoint loading, image decoding, normalization, and one
+complete prediction using a real recorded sample.
 
-## 7. Live ROS 2 inference (prediction topic only)
+## 7. Live ROS 2 inference
 
-Start the Raspberry Pi camera, IMU, and vehicle sensor publishers, source the
-laptop workspace, and run:
+The laptop launches two processes:
+
+1. `policy_input_bridge_node` (C++): subscribes to the two compressed camera
+   topics, `/imu/data_raw`, and `/sensors`; timestamps arrivals with the
+   laptop's monotonic clock; aligns the nearest samples around each fixed frame;
+   decodes and downsizes both grayscale images to 160x120; and publishes one
+   compact `driftmodel_msg/msg/PolicyInput` message.
+2. `policy_inference_node.py` (Python): subscribes only to
+   `/dagger/policy_input`, runs the PyTorch model, and publishes the predicted
+   steering/throttle voltages.
+
+Build the laptop workspace after adding the message and C++ bridge, then run:
 
 ```bash
 ros2 launch dagger_learning policy_inference.launch.py \
   checkpoint:=/home/ubuntu/ros2_ws/dagger_data/models/drift_policy/best_policy.pt
 ```
 
-For every fixed-camera frame, the node selects the nearest laptop-receive-time
-rotating-camera, IMU, and vehicle-sensor samples within the same default
-tolerances used by the dataset builder (50/10/20 ms). Frames without all
-required synchronized inputs are dropped and reported on the status topic.
+The bridge uses the same receive-time matching tolerances as the dataset path:
+rotating camera 50 ms, IMU 10 ms, vehicle sensors 20 ms. It waits up to 50 ms
+for samples that arrive just after the fixed frame. Frames without all required
+inputs or with invalid JPEG data are dropped. The bridge reports published and
+dropped counts every five seconds.
 
 Published topics:
 
 | Topic | Type | Data |
 | --- | --- | --- |
+| `/dagger/policy_input` | `driftmodel_msg/msg/PolicyInput` | 160x120 grayscale images + IMU(6) + vehicle(7) |
 | `/dagger/policy_action` | `std_msgs/Float32MultiArray` | `[steer_voltage, throttle_voltage]` |
-| `/dagger/policy_status` | `std_msgs/String` | `ok`, dropped-frame reason, or inference error |
+| `/dagger/policy_status` | `std_msgs/String` | `ok` or inference error |
 
-Inspect output:
-
-```bash
-ros2 topic echo /dagger/policy_action
-ros2 topic echo /dagger/policy_status
-ros2 topic hz /dagger/policy_action
-```
+The Python inference process no longer subscribes directly to the four raw
+sensor topics. Image reception, synchronization, JPEG decoding, and resizing
+are handled by the C++ bridge. This reduces Python ROS callback work and DDS
+message fan-in; it does not by itself prove real-time performance. End-to-end
+latency and sustained output rate must still be measured on the laptop with the
+Raspberry Pi publishers running.
 
 **Safety boundary:** this node only publishes predictions. It does not open the
 STM32 serial port, transmit commands, switch control modes, or actuate the car.
@@ -153,16 +156,14 @@ fail-safe control interface have been validated.
 
 ## 8. Development smoke tests
 
-These tests do not require a recorded session or a trained checkpoint:
-
 ```bash
 ros2 run dagger_learning dataset_split_smoke_test.py
 ros2 run dagger_learning model_smoke_test.py
 ros2 run dagger_learning torch_dataset_smoke_test.py --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
 ```
 
-The checkpoint smoke test in section 6 additionally requires a real trained
-checkpoint and a built session.
+These tests do not require a live car. The checkpoint test additionally
+requires a real trained checkpoint and a built session.
 
 ## Data schema
 
