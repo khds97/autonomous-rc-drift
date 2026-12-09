@@ -7,28 +7,28 @@ from dataset_loader import DAggerDataset
 
 
 class TorchDAggerDataset(Dataset):
-    """
-    PyTorch Dataset for multimodal DAgger data.
+    """PyTorch view of the aligned DAgger dataset.
 
-    Inputs:
-        fixed_image:    (1, 120, 160), float32, [0, 1]
-        rotating_image: (1, 120, 160), float32, [0, 1]
-        imu:            (6,), float32
-        vehicle:        (7,), float32
+    Images are decoded as grayscale and returned as float32 tensors in
+    (C, H, W) order, normalized to [0, 1].
+
+    Sensor inputs:
+        imu:     (6,)  [accel_x, accel_y, accel_z, gyro_x, gyro_y, gyro_z]
+        vehicle: (7,)  [rpm, tire_pwm, fl_speed, fr_speed, rl_speed,
+                        rr_speed, current]
 
     Target:
-        expert_action:  (2,), float32
-                        [steer_voltage, throttle_voltage]
+        expert_action: (2,) [steer_voltage, throttle_voltage]
     """
 
     def __init__(self, session_dir, image_size=(160, 120)):
         super(TorchDAggerDataset, self).__init__()
 
-        self.image_width = image_size[0]
-        self.image_height = image_size[1]
+        self.image_width = int(image_size[0])
+        self.image_height = int(image_size[1])
+        if self.image_width <= 0 or self.image_height <= 0:
+            raise ValueError("image_size values must be positive")
 
-        # Keep the existing storage loader unchanged. Decode JPEGs here
-        # so grayscale images remain single-channel tensors.
         self.dataset = DAggerDataset(
             session_dir=session_dir,
             decode_images=False,
@@ -40,20 +40,16 @@ class TorchDAggerDataset(Dataset):
     def _decode_grayscale(self, image_bytes):
         encoded = np.frombuffer(image_bytes, dtype=np.uint8)
         image = cv2.imdecode(encoded, cv2.IMREAD_GRAYSCALE)
-
         if image is None:
-            raise RuntimeError("Failed to decode JPEG image.")
+            raise RuntimeError("Failed to decode camera JPEG")
 
         image = cv2.resize(
             image,
             (self.image_width, self.image_height),
             interpolation=cv2.INTER_AREA,
         )
-
-        # (H, W) -> (1, H, W), then normalize uint8 [0, 255] to float32 [0, 1].
-        image = np.expand_dims(image, axis=0)
         image = image.astype(np.float32) / 255.0
-
+        image = np.expand_dims(image, axis=0)
         return torch.from_numpy(np.ascontiguousarray(image))
 
     def __getitem__(self, index):
@@ -71,7 +67,9 @@ class TorchDAggerDataset(Dataset):
         }
 
     def close(self):
-        self.dataset.close()
+        dataset = getattr(self, "dataset", None)
+        if dataset is not None:
+            dataset.close()
 
     def __del__(self):
         try:
