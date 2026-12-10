@@ -235,9 +235,12 @@ The `foxy/controller/` directory contains STM32CubeIDE firmware, not a ROS 2 pac
 
 Use the `dagger_learning` package: record sessions, split them, train, evaluate, and run
 live inference as described in its [README](laptop/dagger_learning/README.md). Today this is
-behavior cloning on operator-driven rows; only takeover data from laptop-driven runs reaches
-the labels, and the iterate-and-retrain DAgger loop is not automated yet. Nothing is sent to
-the STM32 yet.
+behavior cloning on operator-labeled rows. The HG-DAgger collection and
+aggregation workflow uses the STM32 control-source flag to retain only stable
+RC/operator labels, tags manual takeover episodes, and re-trains from scratch on
+the original demonstrations plus all supplied takeover sessions. Automatic
+uncertainty-based takeover alerts and actuator commands are not implemented;
+policy predictions remain observation-only.
 
 ### Legacy loop (`driftmodel`)
 

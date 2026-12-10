@@ -135,7 +135,84 @@ It needs at least 300 operator rows and is only meaningful on a session where
 the car actually moved. Then compare two full trainings, with and without
 `--exclude-tire-pwm`, on the same split.
 
-## 5. Evaluate on the held-out test split
+## 5. HG-DAgger human takeover, dataset aggregation and retraining
+
+The STM32 reports the actual selected control source in `mode_flag`:
+`0` means the operator/RC transmitter controls the car and `1` means the
+laptop controls it. The expert recorder stores the reported mode with every
+100 Hz control sample. It does not read joystick ADC values while laptop mode
+is active; laptop-mode DAC readbacks are never treated as expert labels.
+
+The dataset builder marks a camera sample as `expert_label_valid=1` only when
+the expert telemetry immediately before and after that camera timestamp is
+operator mode. Samples around a control-source transition are excluded from
+training to avoid assigning an action from the wrong controller. It also
+assigns an `intervention_id` to each operator interval entered from laptop
+mode. The initial operator demonstration has ID 0; human takeover episodes
+have IDs greater than 0. `punishment_flag` remains the short STM32 takeover
+pulse and is not used as the episode boundary.
+
+The paired physical selector and PA1 switch must move together. The current
+STM32 firmware already reports the effective selected source in `mode_flag`;
+PA0 laptop-block behavior also reports operator mode when it overrides PA1.
+Keep the original BC demonstration session and pass it together with every
+completed takeover session when retraining. The script aggregates samples by
+reference; it does not duplicate the image data.
+
+**Current actuator limitation:** `mode:=both` records sensors and publishes
+policy predictions, but the current inference node does not transmit those
+predictions to the STM32. Therefore this commit implements label-safe
+collection, aggregation and retraining, not a complete autonomous rollout.
+Do not switch the car to laptop mode expecting this node to drive it. A
+validated policy-to-STM32 command bridge is still required before collecting
+genuine model-induced takeover states.
+
+```bash
+# Until a validated policy-to-STM32 command bridge exists, record only while
+# the RC transmitter is the active controller. This verifies PA1 mode logging.
+ros2 launch dagger_learning dagger.launch.py mode:=record \
+  output_dir:=~/dagger_data serial_port:=/dev/ACMSTM32
+
+# Stop with Ctrl+C. The session manager builds dataset/samples.csv automatically.
+# Use mode:=both for inference monitoring only; it does not drive the car.
+
+# Aggregate the original BC demonstration and all completed HG-DAgger sessions,
+# then retrain a fresh policy from scratch.
+ros2 run dagger_learning dagger_iteration.py \
+  --session-dir ~/dagger_data/session_BC_SEED \
+  --session-dir ~/dagger_data/session_HG_ROUND_001 \
+  --session-dir ~/dagger_data/session_HG_ROUND_002 \
+  --output-dir ~/dagger_data/iterations/iteration_001
+```
+
+The output contains `split.json`, `model/best_policy.pt`,
+`model/training_history.json`, and `iteration.json`. The split manifest
+keeps sessions separate when there are at least three sessions; with one or
+two sessions it uses chronological splits with an embargo gap. Every training
+sample must have a valid operator label. Older sessions without
+`expert_label_valid` remain supported through the legacy `mode_flag == 0`
+filter.
+
+By default, takeover and original demonstration samples have equal loss
+weight. Set `--intervention-weight 1.5` to give takeover samples 1.5 times
+the training loss weight after confirming that the intervention data is
+representative. Validation and test metrics remain unweighted. Each iteration
+re-trains from scratch on the full aggregated dataset to avoid forgetting the
+original BC demonstrations; always include the original BC session in the
+command.
+
+This implements the human-operated gating and aggregation/retraining loop.
+Automatic uncertainty-based takeover alerts are not included yet; the human
+still decides when to switch control. Policy predictions are not transmitted
+to the STM32 and this workflow does not make the car autonomously drive.
+
+Run the hardware-independent labeling test:
+
+```bash
+ros2 run dagger_learning hg_dagger_smoke_test.py
+```
+
+## 6. Evaluate on the held-out test split
 
 ```bash
 ros2 run dagger_learning evaluate_policy.py \
@@ -152,7 +229,7 @@ Each output also reports a baseline that always predicts the training mean
 or above 1.0 means the model is no better than the baseline. This matters
 because most recorded rows can be the neutral stick position.
 
-## 6. Test a real checkpoint on one recorded sample
+## 7. Test a real checkpoint on one recorded sample
 
 ```bash
 ros2 run dagger_learning policy_checkpoint_smoke_test.py \
@@ -166,7 +243,7 @@ complete prediction using a real recorded sample. The test fails (status
 `FAIL`, exit code 1) if the prediction is outside the DAC range of 0-3.3 V.
 `within_training_range` is informational.
 
-## 7. Live policy input and inference
+## 8. Live policy input and inference
 
 The unified `dagger_data_collection_node` is the only process that subscribes
 to the raw camera, IMU, and vehicle topics. When inference is enabled, it
@@ -209,7 +286,7 @@ car. Keep policy output disconnected from the actuator path until offline
 metrics, live input synchronization, output range, manual override, and a
 separate fail-safe control interface have been validated.
 
-## 8. Development smoke tests
+## 9. Development smoke tests
 
 ```bash
 ros2 run dagger_learning dataset_split_smoke_test.py

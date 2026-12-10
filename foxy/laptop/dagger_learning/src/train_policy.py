@@ -99,11 +99,11 @@ def normalize_tensor(tensor, stats, name):
     return (tensor - mean) / std
 
 
-def run_epoch(model, loader, optimizer, device, normalization, training):
+def run_epoch(model, loader, optimizer, device, normalization, training,
+              intervention_weight=1.0):
     model.train(training)
     total_loss = 0.0
     total_samples = 0
-    criterion = torch.nn.MSELoss()
     for batch in loader:
         fixed = batch["fixed_image"].to(device)
         rotating = batch["rotating_image"].to(device)
@@ -114,7 +114,17 @@ def run_epoch(model, loader, optimizer, device, normalization, training):
             optimizer.zero_grad()
         with torch.set_grad_enabled(training):
             prediction = model(fixed, rotating, imu, vehicle)
-            loss = criterion(prediction, target)
+            per_sample_loss = torch.mean((prediction - target) ** 2, dim=1)
+            if training and intervention_weight > 1.0:
+                intervention_ids = batch["intervention_id"].to(device)
+                weights = torch.where(
+                    intervention_ids > 0,
+                    torch.full_like(per_sample_loss, float(intervention_weight)),
+                    torch.ones_like(per_sample_loss),
+                )
+                loss = torch.sum(per_sample_loss * weights) / torch.sum(weights)
+            else:
+                loss = torch.mean(per_sample_loss)
             if training:
                 loss.backward()
                 optimizer.step()
@@ -137,9 +147,13 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--exclude-tire-pwm", action="store_true",
                         help="zero vehicle input column 1 to reduce direct label leakage")
+    parser.add_argument("--intervention-weight", type=float, default=1.0,
+                        help="relative training loss weight for human takeover samples (>=1.0)")
     args = parser.parse_args()
     if args.epochs <= 0 or args.batch_size <= 0 or args.patience <= 0 or args.learning_rate <= 0:
         parser.error("epochs, batch-size, patience and learning-rate must be positive")
+    if args.intervention_weight < 1.0:
+        parser.error("intervention-weight must be >= 1.0")
 
     cache = {}
     try:
@@ -169,7 +183,9 @@ def main():
         checkpoint_path = os.path.join(output_dir, "best_policy.pt")
 
         for epoch in range(1, args.epochs + 1):
-            train_loss = run_epoch(model, train_loader, optimizer, device, normalization, True)
+            train_loss = run_epoch(
+                model, train_loader, optimizer, device, normalization, True,
+                args.intervention_weight)
             validation_loss = run_epoch(
                 model, validation_loader, optimizer, device, normalization, False)
             history.append({"epoch": epoch, "train_mse_normalized": train_loss,
@@ -194,6 +210,13 @@ def main():
                     "output_schema": ["steer_voltage", "throttle_voltage"],
                     "best_epoch": best_epoch,
                     "validation_mse_normalized": best_loss,
+                    "training_config": {
+                        "intervention_weight": args.intervention_weight,
+                        "retrained_from_scratch": True,
+                    },
+                    "source_sessions": [
+                        item["session_dir"] for item in manifest.get("source_sessions", [])
+                    ],
                 }, checkpoint_path)
             else:
                 stale_epochs += 1
@@ -204,6 +227,10 @@ def main():
         with open(os.path.join(output_dir, "training_history.json"), "w") as stream:
             json.dump({"history": history, "best_epoch": best_epoch,
                        "best_validation_mse_normalized": best_loss,
+                       "intervention_weight": args.intervention_weight,
+                       "source_sessions": [
+                           item["session_dir"] for item in manifest.get("source_sessions", [])
+                       ],
                        "device": str(device)}, stream, indent=2)
             stream.write("\n")
         print(json.dumps({"status": "trained", "checkpoint": checkpoint_path,

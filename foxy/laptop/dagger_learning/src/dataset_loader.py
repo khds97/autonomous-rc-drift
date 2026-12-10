@@ -22,7 +22,7 @@ EXPERT_FIELDS = (
     'steer_voltage', 'throttle_voltage',
 )
 EXPERT_FLAG_FIELDS = (
-    'seq', 'stm_ms', 'mode_flag', 'punishment_flag',
+    'seq', 'stm_ms', 'mode_flag', 'punishment_flag', 'intervention_id',
 )
 
 
@@ -111,7 +111,7 @@ class DAggerDataset:
             'vehicle': self._float_vector(row, VEHICLE_FIELDS),
             'expert_action': self._float_vector(row, EXPERT_FIELDS),
             'expert_flags': {
-                key: int(row[key]) for key in EXPERT_FLAG_FIELDS
+                key: int(row.get(key, 0)) for key in EXPERT_FLAG_FIELDS
             },
             'time_deltas_ns': {
                 'rotating': int(row['rotating_delta_ns']),
