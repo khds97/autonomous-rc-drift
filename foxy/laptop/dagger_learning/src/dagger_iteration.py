@@ -87,26 +87,17 @@ def episode_position(group, seed):
 def split_episode_groups(groups, seed):
     """Assign complete (session, intervention_id) episodes to disjoint splits.
 
-    With fewer than 3 episodes there is nothing to hold out, so every episode is
-    used for training and the caller reports that no takeover holdout exists.
+    Each episode is assigned independently by a stable hash. Never rebalance
+    sparse buckets: moving an old episode to fill a split would make its
+    assignment change when later rounds add more episodes, contaminating
+    longitudinal evaluation. An incomplete set of buckets means no takeover
+    holdout is declared; the manifest reports the missing buckets explicitly.
     """
-    if len(groups) < 3:
-        return {"train": list(groups), "validation": [], "test": []}
-    ordered = sorted(groups, key=lambda group: episode_position(group, seed))
     result = {"train": [], "validation": [], "test": []}
-    for group in ordered:
+    for group in groups:
         position = episode_position(group, seed)
         name = "train" if position < 0.70 else "validation" if position < 0.85 else "test"
         result[name].append(group)
-    # Every split needs at least one episode. Borrow from a split that has spare
-    # episodes, taking the one closest to the boundary of the empty split.
-    for empty, donors in (("validation", ("train", "test")), ("test", ("train", "validation"))):
-        if result[empty]:
-            continue
-        for donor in donors:
-            if len(result[donor]) > 1:
-                result[empty].append(result[donor].pop())
-                break
     return result
 
 
@@ -180,12 +171,16 @@ def build_hg_manifest(seed_session_dir, session_dirs, gap, seed):
 
     episode_splits = split_episode_groups(episodes, seed)
     warnings = []
-    if episodes and not episode_splits["validation"]:
+    missing_episode_splits = [
+        name for name in ("train", "validation", "test") if not episode_splits[name]]
+    takeover_holdout = bool(episodes) and not missing_episode_splits
+    if episodes and missing_episode_splits:
         warnings.append(
-            "Only {} takeover episode(s) found; all are used for training and there is "
-            "no held-out takeover validation or test. Checkpoint selection uses the "
-            "seed demonstration validation only. Collect at least 3 takeover episodes "
-            "for a takeover holdout.".format(len(episodes)))
+            "Takeover episodes do not populate every stable hash bucket "
+            "(missing: {}). No takeover holdout is declared; episode assignments "
+            "are left unchanged to preserve longitudinal split stability. "
+            "Checkpoint selection uses the seed demonstration validation only."
+            .format(", ".join(missing_episode_splits)))
     train_episode_entries, embargo_dropped = apply_embargo(
         demo_train_entries + episode_splits["train"],
         episode_splits["validation"] + episode_splits["test"], gap)
@@ -232,9 +227,9 @@ def build_hg_manifest(seed_session_dir, session_dirs, gap, seed):
         } for item in [seed_session] + sessions],
         "skipped_no_label_sessions": skipped_no_labels,
         "takeover_episode_count": len(episodes),
-        "takeover_holdout": bool(episode_splits["validation"]),
+        "takeover_holdout": takeover_holdout,
         "embargo_dropped_train_samples": embargo_dropped,
-        "warnings": warnings,
+        "warnings": warnings,\n        "missing_takeover_splits": missing_episode_splits,
         "takeover_episode_splits": {
             name: [{"session_dir": item["session_dir"],
                     "intervention_id": item["intervention_id"],
