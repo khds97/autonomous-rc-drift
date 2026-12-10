@@ -203,10 +203,12 @@ class InterfaceNode(Node):
         if not self._recording_started:
             return
 
-        receive_ns = time.time_ns()
         for seq, stm_ms, steer, mode_flag, throttle, punishment_flag in records:
+            # Timestamp each parsed STM32 record separately. A single serial read
+            # may contain several telemetry lines; sharing one receive_ns would
+            # make bisect-based label bracketing ambiguous at mode transitions.
             self.recorder.record(
-                receive_ns, seq, stm_ms, steer,
+                time.time_ns(), seq, stm_ms, steer,
                 mode_flag, throttle, punishment_flag,
             )
 
