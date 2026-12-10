@@ -51,17 +51,33 @@ def read_session(session_dir):
     }
 
 
+def minimum_chronological_samples(gap):
+    """Smallest n that leaves non-empty 70/15/15 regions after both embargo gaps."""
+    n = max(1, 2 * gap + 1)
+    while True:
+        train_end = int(n * 0.70)
+        validation_end = int(n * 0.85)
+        if (train_end - gap > 0 and
+                validation_end - gap > train_end + gap and
+                n > validation_end + gap):
+            return n
+        n += 1
+
+
 def chronological_split(indices, gap):
     n = len(indices)
     train_end = int(n * 0.70)
     validation_end = int(n * 0.85)
-    train = indices[:max(0, train_end - gap)]
-    validation = indices[min(n, train_end + gap):max(min(n, validation_end - gap), min(n, train_end + gap))]
-    test = indices[min(n, validation_end + gap):]
+    train = indices[:train_end - gap]
+    validation = indices[train_end + gap:validation_end - gap]
+    test = indices[validation_end + gap:]
     if not train or not validation or not test:
+        required = minimum_chronological_samples(gap)
         raise ValueError(
-            "Not enough eligible samples ({}) for chronological split with gap {}; "
-            "collect more data or reduce --gap".format(n, gap))
+            "Not enough eligible samples for chronological 70/15/15 split: "
+            "have {}, need at least {} with gap={} on both sides of each boundary "
+            "(train={}, validation={}, test={}). Collect more data or reduce --gap."
+            .format(n, required, gap, len(train), len(validation), len(test)))
     return {"train": train, "validation": validation, "test": test}
 
 
