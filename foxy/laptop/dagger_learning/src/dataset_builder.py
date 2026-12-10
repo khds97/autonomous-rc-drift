@@ -43,15 +43,20 @@ def annotate_intervention_segments(rows):
     """Assign an ID to each operator interval entered from laptop control."""
     active_id = 0
     next_id = 0
+    active_start_ns = None
     previous_mode = None
     for row in rows:
         mode = int(row['mode_flag'])
+        current_ns = timestamp(row)
         if previous_mode == 1 and mode == 0:
             next_id += 1
             active_id = next_id
+            active_start_ns = current_ns
         elif mode == 1:
             active_id = 0
+            active_start_ns = None
         row['_intervention_id'] = active_id
+        row['_intervention_start_ns'] = active_start_ns
         previous_mode = mode
 
 
@@ -59,18 +64,21 @@ def stable_operator_label(rows, times, target_ns, tolerance_ns):
     """Return whether an anchor is bracketed by two operator-mode telemetry rows."""
     position = bisect.bisect_left(times, target_ns)
     if position <= 0 or position >= len(rows):
-        return False, 0
+        return False, 0, 0
     before_time = times[position - 1]
     after_time = times[position]
     if target_ns - before_time > tolerance_ns or after_time - target_ns > tolerance_ns:
-        return False, 0
+        return False, 0, 0
     before = rows[position - 1]
     after = rows[position]
     if int(before['mode_flag']) != 0 or int(after['mode_flag']) != 0:
-        return False, 0
+        return False, 0, 0
     # The interval is continuously operator-controlled. The right-side row's
     # intervention ID identifies the current manual takeover episode, if any.
-    return True, int(after.get('_intervention_id', 0))
+    intervention_id = int(after.get('_intervention_id', 0))
+    start_ns = after.get('_intervention_start_ns')
+    elapsed_ns = max(0, target_ns - int(start_ns)) if start_ns is not None else 0
+    return True, intervention_id, elapsed_ns
 
 
 def atomic_csv(path, header, rows):
@@ -137,6 +145,7 @@ def build(args):
         'expert_row_index', 'expert_receive_ns', 'expert_delta_ns',
         'seq', 'stm_ms', 'steer_voltage', 'mode_flag', 'throttle_voltage',
         'punishment_flag', 'expert_label_valid', 'intervention_id',
+        'intervention_elapsed_ns',
     ]
     samples = []
     rejected = {name: 0 for name in STREAMS}
@@ -173,7 +182,7 @@ def build(args):
         imu_index, imu, imu_delta = matches['imu']
         sensors_index, sensors, sensors_delta = matches['sensors']
         expert_index, expert, expert_delta = matches['expert']
-        label_valid, intervention_id = stable_operator_label(
+        label_valid, intervention_id, intervention_elapsed_ns = stable_operator_label(
             stream_rows['expert'], times['expert'], anchor, tolerances['expert'])
         sample = {
             'sample_index': len(samples),
@@ -203,6 +212,7 @@ def build(args):
             'expert_delta_ns': expert_delta,
             'expert_label_valid': int(label_valid),
             'intervention_id': intervention_id if label_valid else 0,
+            'intervention_elapsed_ns': intervention_elapsed_ns if label_valid else 0,
         }
         for key in ('accel_x', 'accel_y', 'accel_z', 'gyro_x', 'gyro_y', 'gyro_z'):
             sample[key] = imu[key]
@@ -218,7 +228,8 @@ def build(args):
     atomic_csv(samples_path, header, samples)
 
     validation = {
-        'status': 'completed' if any(int(row['expert_label_valid']) for row in samples) else 'failed',
+        'status': ('completed' if any(int(row['expert_label_valid']) for row in samples)
+                   else 'completed_no_labels'),
         'alignment_clock': 'receive_ns',
         'anchor_stream': 'fixed_camera',
         'matching': 'nearest_neighbor_independent_per_stream',
@@ -255,7 +266,10 @@ def build(args):
         stream.write('\n')
     os.replace(temporary, validation_path)
     print('Dataset: {} samples -> {}'.format(len(samples), samples_path), flush=True)
-    return 0 if validation['expert_label_samples'] > 0 else 1
+    if validation['expert_label_samples'] == 0:
+        print('WARNING: no stable operator-labeled samples; session is valid but not trainable.',
+              flush=True)
+    return 0
 
 
 def main():
