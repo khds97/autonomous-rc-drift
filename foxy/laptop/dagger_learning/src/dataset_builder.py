@@ -228,8 +228,9 @@ def build(args):
     atomic_csv(samples_path, header, samples)
 
     validation = {
-        'status': ('completed' if any(int(row['expert_label_valid']) for row in samples)
-                   else 'completed_no_labels'),
+        'status': (
+            'completed' if any(int(row['expert_label_valid']) for row in samples)
+            else 'completed_no_labels' if samples else 'failed'),
         'alignment_clock': 'receive_ns',
         'anchor_stream': 'fixed_camera',
         'matching': 'nearest_neighbor_independent_per_stream',
@@ -266,6 +267,10 @@ def build(args):
         stream.write('\n')
     os.replace(temporary, validation_path)
     print('Dataset: {} samples -> {}'.format(len(samples), samples_path), flush=True)
+    if not samples:
+        print('ERROR: no aligned camera-anchored samples were built; session data is incomplete.',
+              flush=True)
+        return 1
     if validation['expert_label_samples'] == 0:
         print('WARNING: no stable operator-labeled samples; session is valid but not trainable.',
               flush=True)
