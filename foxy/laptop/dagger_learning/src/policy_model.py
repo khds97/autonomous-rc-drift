@@ -4,6 +4,21 @@ import torch
 import torch.nn as nn
 
 
+# Bump this when the layer shapes change, so an old checkpoint gives a clear
+# message instead of a state_dict size mismatch.
+ARCHITECTURE_VERSION = 2
+
+
+def check_architecture(checkpoint):
+    """Raise ValueError if the checkpoint was trained with a different model layout."""
+    version = checkpoint.get("model_config", {}).get("architecture_version", 1)
+    if version != ARCHITECTURE_VERSION:
+        raise ValueError(
+            "Checkpoint uses model architecture v{} but this code expects v{}; "
+            "train a new checkpoint with the current code".format(
+                version, ARCHITECTURE_VERSION))
+
+
 class ImageEncoder(nn.Module):
     """Small CNN that keeps a coarse spatial layout of the image.
 

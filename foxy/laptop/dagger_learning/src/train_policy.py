@@ -12,7 +12,7 @@ import torch
 from torch.utils.data import ConcatDataset, DataLoader, Subset
 
 from dataset_loader import IMU_FIELDS, VEHICLE_FIELDS, EXPERT_FIELDS
-from policy_model import DAggerPolicy
+from policy_model import ARCHITECTURE_VERSION, DAggerPolicy
 from torch_dataset import TorchDAggerDataset
 
 
@@ -86,6 +86,10 @@ def compute_normalization(train_entries):
         std = array.std(axis=0)
         std[std < 1e-8] = 1.0
         result[name] = {"mean": mean.tolist(), "std": std.tolist()}
+        if name == "expert_action":
+            # Range of the labels seen in training, used to flag suspicious outputs.
+            result[name]["min"] = array.min(axis=0).tolist()
+            result[name]["max"] = array.max(axis=0).tolist()
     return result
 
 
@@ -178,7 +182,8 @@ def main():
                 stale_epochs = 0
                 torch.save({
                     "model_state_dict": model.state_dict(),
-                    "model_config": {"use_tire_pwm": not args.exclude_tire_pwm},
+                    "model_config": {"use_tire_pwm": not args.exclude_tire_pwm,
+                                     "architecture_version": ARCHITECTURE_VERSION},
                     "normalization": normalization,
                     "image_size": [160, 120],
                     "input_schema": {

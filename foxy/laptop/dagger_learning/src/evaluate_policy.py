@@ -10,7 +10,7 @@ import numpy as np
 import torch
 from torch.utils.data import ConcatDataset, DataLoader, Subset
 
-from policy_model import DAggerPolicy
+from policy_model import DAggerPolicy, check_architecture
 from torch_dataset import TorchDAggerDataset
 
 
@@ -47,6 +47,7 @@ def main():
         with open(os.path.expanduser(args.split_manifest), "r") as stream:
             manifest = json.load(stream)
         checkpoint = torch.load(os.path.expanduser(args.checkpoint), map_location="cpu")
+        check_architecture(checkpoint)
         dataset, cache = build_test_dataset(manifest["splits"]["test"])
         loader = DataLoader(dataset, batch_size=args.batch_size,
                             shuffle=False, num_workers=0)
