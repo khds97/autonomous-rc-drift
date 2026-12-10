@@ -40,6 +40,7 @@ def read_labeled_session(session_dir):
                 "demo": [], "episodes": {}, "label_rule": "empty"}
     has_valid = "expert_label_valid" in rows[0]
     indices, demo, episodes = [], [], {}
+    episode_elapsed_ns = {}
     for row in rows:
         valid = int(row["expert_label_valid"]) == 1 if has_valid else int(row["mode_flag"]) == 0
         if not valid:
@@ -49,11 +50,24 @@ def read_labeled_session(session_dir):
         indices.append(index)
         if intervention_id > 0:
             episodes.setdefault(intervention_id, []).append(index)
+            episode_elapsed_ns[intervention_id] = max(
+                episode_elapsed_ns.get(intervention_id, 0),
+                int(row.get("intervention_elapsed_ns", 0)))
         else:
             demo.append(index)
     return {
         "session_dir": session_dir, "all_rows": len(rows), "indices": indices,
         "demo": demo, "episodes": episodes,
+        "episode_elapsed_ns": episode_elapsed_ns,
+        "takeover_stats": {
+            "takeover_count": len(episodes),
+            "takeover_duration_seconds": sum(episode_elapsed_ns.values()) / 1e9,
+            "episodes": [{
+                "intervention_id": episode_id,
+                "samples": len(indices),
+                "duration_seconds": episode_elapsed_ns.get(episode_id, 0) / 1e9,
+            } for episode_id, indices in sorted(episodes.items())],
+        },
         "label_rule": "expert_label_valid == 1" if has_valid else "legacy mode_flag == 0",
     }
 
@@ -160,6 +174,7 @@ def build_hg_manifest(seed_session_dir, session_dirs, gap, seed):
             "operator_demonstration_samples": len(item["demo"]),
             "intervention_samples": sum(len(v) for v in item["episodes"].values()),
             "takeover_episodes": len(item["episodes"]),
+            "takeover_stats": item["takeover_stats"],
             "label_rule": item["label_rule"],
         } for item in [seed_session] + sessions],
         "skipped_no_label_sessions": skipped_no_labels,
