@@ -81,12 +81,14 @@ def main():
         manifest = build_hg_manifest(seed_dir, rounds + [no_label_dir], gap=5, seed=42)
         if manifest["skipped_no_label_sessions"] != [no_label_dir]:
             raise RuntimeError("No-label session was not skipped")
-        if manifest["intervention_counts"]["train"] <= 0:
-            raise RuntimeError("No takeover episodes were assigned to training")
-        for split in ("train", "validation", "test"):
-            episodes = manifest["takeover_episode_splits"][split]
-            if len(episodes) != 1:
-                raise RuntimeError("Expected one complete takeover episode in {}".format(split))
+        # Sparse hash buckets are not rebalanced: the manifest must be honest
+        # about whether every split is populated, without moving old episodes.
+        missing = [name for name in ("train", "validation", "test")
+                   if not manifest["takeover_episode_splits"][name]]
+        if manifest["takeover_holdout"] != (not missing):
+            raise RuntimeError("takeover_holdout does not reflect complete split coverage")
+        if bool(missing) != bool(manifest["warnings"]):
+            raise RuntimeError("Incomplete stable buckets must produce a warning")
         assigned = [
             (item["session_dir"], item["intervention_id"])
             for split in ("train", "validation", "test")
@@ -95,15 +97,13 @@ def main():
         if len(assigned) != len(set(assigned)):
             raise RuntimeError("A takeover episode leaked across splits")
 
-        # One or two takeover episodes cannot fill train/validation/test. They are all
-        # used for training and the manifest says plainly that no takeover holdout exists.
+        # With fewer than three episodes, all three disjoint buckets cannot be
+        # populated. Preserve their stable hash assignments and do not claim holdout.
         few = build_hg_manifest(seed_dir, rounds[:2], gap=5, seed=42)
         if few["takeover_holdout"] or not few["warnings"]:
-            raise RuntimeError("Fewer than three episodes must warn and report no holdout")
-        if few["takeover_episode_splits"]["validation"] or few["takeover_episode_splits"]["test"]:
-            raise RuntimeError("Fewer than three episodes must all go to training")
-        if few["intervention_counts"]["validation"] or few["intervention_counts"]["test"]:
-            raise RuntimeError("No takeover samples may be held out with fewer than three episodes")
+            raise RuntimeError("Sparse episodes must warn and report no takeover holdout")
+        if not few["missing_takeover_splits"]:
+            raise RuntimeError("Sparse episode manifest must name missing buckets")
 
         # An episode keeps its split when later rounds add more episodes.
         def episode(name, number):
@@ -113,9 +113,6 @@ def main():
             episode("session_{:03d}".format(i), j) for i in range(5, 8) for j in (1, 2, 3)]
         before = split_episode_groups(first_round, 42)
         after = split_episode_groups(later_round, 42)
-        for split_name in ("train", "validation", "test"):
-            if not before[split_name] or not after[split_name]:
-                raise RuntimeError("Every split needs an episode: {}".format(split_name))
         where_after = {(e["session_dir"], e["intervention_id"]): name
                        for name, items in after.items() for e in items}
         moved = [key for name, items in before.items() for e in items
