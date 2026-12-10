@@ -24,10 +24,12 @@ ros2 launch dagger_learning dagger.launch.py mode:=infer \
 ros2 launch dagger_learning dagger.launch.py mode:=both \
   checkpoint:=~/ros2_ws/dagger_data/models/drift_policy/best_policy.pt
 
-# Let the policy drive while the STM32 is in laptop mode (see section 5b).
+# Driving is fail-closed: provide all four measured/calibrated DAC bounds.
+# Do not copy guessed voltage limits; see section 5b before enabling drive.
 ros2 launch dagger_learning dagger.launch.py mode:=both drive:=true \
   checkpoint:=~/ros2_ws/dagger_data/models/drift_policy/best_policy.pt \
-  throttle_max_v:=1.95
+  steer_min_v:=<calibrated_min> steer_max_v:=<calibrated_max> \
+  throttle_min_v:=<calibrated_min> throttle_max_v:=<calibrated_max>
 ```
 
 For `record` and `both`, the launch starts `session_manager.py`, which
@@ -264,7 +266,7 @@ rules on the laptop (all in `rc_interface/src/policy_command.py`):
 
 | Situation | What is sent |
 | --- | --- |
-| STM32 reports operator mode | nothing |
+| STM32 reports operator mode | nothing; the last transmitted command reference is preserved |
 | No STM32 telemetry for 0.5 s, or none yet | neutral (nothing before the first line) |
 | Laptop mode, no action yet or newest action older than 0.15 s | neutral |
 | Laptop mode, fresh action | the action, clamped to the configured window |
@@ -273,13 +275,22 @@ rules on the laptop (all in `rc_interface/src/policy_command.py`):
 | Serial write fails | node shuts down; the firmware times out to neutral |
 
 The newest fresh action is repeated at 50 Hz so the firmware watchdog stays
-fed. Launch arguments `steer_min_v`, `steer_max_v`, `throttle_min_v`,
-`throttle_max_v` narrow the voltage window, and `max_steer_step_v`,
-`max_throttle_step_v` limit the change per command (0 = off), which ramps the car
-in from neutral after each handoff. For a first drive use a narrow throttle
-window and a small step, for example `throttle_max_v:=1.95
-max_throttle_step_v:=0.01`, and keep a hand on the switch. Use decimal
-numbers. Sessions started with `drive:=true` have `policy_output: true` in
+fed. During operator mode the bridge sends nothing and preserves its last
+transmitted output reference; when laptop mode returns, the newest still-fresh
+policy action is sent and any configured rate limit continues from the last
+transmitted command rather than restarting from neutral. If no fresh action
+arrives, the bridge sends neutral; the STM32's existing 200 ms watchdog remains
+the independent firmware fallback when serial commands stop.
+
+Driving is refused unless all four bounds are explicitly supplied:
+`steer_min_v`, `steer_max_v`, `throttle_min_v`, and `throttle_max_v`.
+They must be measured/calibrated for the actual transmitter/vehicle and satisfy
+`0 <= min < max <= 3.3 V`. The defaults are invalid sentinels, not a usable
+full-range configuration. Do not infer limits from the nominal neutral values
+or copy example values from another vehicle. Optional
+`max_steer_step_v` and `max_throttle_step_v` limit voltage change per 50 Hz
+command (0 = disabled); choose them only after measuring the vehicle response.
+Sessions started with `drive:=true` have `policy_output: true` in
 `metadata.yaml`.
 
 Action age is measured from the moment the bridge receives it. The time between
