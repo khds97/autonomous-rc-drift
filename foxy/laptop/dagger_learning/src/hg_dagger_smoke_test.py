@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Test operator-label validity and takeover episode tagging without ROS or car hardware."""
+import csv
 import json
+import os
+import tempfile
 
+from dagger_iteration import build_hg_manifest
 from dataset_builder import annotate_intervention_segments, stable_operator_label
 
 
@@ -36,10 +40,47 @@ def main():
     }
     if checks != expected:
         raise RuntimeError("Unexpected HG-DAgger label behavior: {}".format(checks))
+    with tempfile.TemporaryDirectory(prefix="hg_dagger_smoke_") as temporary:
+        seed_dir = os.path.join(temporary, "seed")
+        round_dir = os.path.join(temporary, "round_001")
+        for session_dir, count, intervention_id in (
+            (seed_dir, 100, 0), (round_dir, 20, 1)
+        ):
+            dataset_dir = os.path.join(session_dir, "dataset")
+            os.makedirs(dataset_dir)
+            with open(os.path.join(dataset_dir, "samples.csv"), "w", newline="") as stream:
+                writer = csv.DictWriter(
+                    stream,
+                    fieldnames=("sample_index", "mode_flag",
+                                "expert_label_valid", "intervention_id"),
+                )
+                writer.writeheader()
+                for index in range(count):
+                    writer.writerow({
+                        "sample_index": index,
+                        "mode_flag": 0,
+                        "expert_label_valid": 1,
+                        "intervention_id": intervention_id,
+                    })
+
+        manifest = build_hg_manifest([seed_dir, round_dir], gap=5, seed=42)
+        round_train = next(
+            item for item in manifest["splits"]["train"]
+            if item["session_dir"] == round_dir
+        )
+        if round_train["sample_indices"] != list(range(20)):
+            raise RuntimeError("Not all takeover-session labels entered training")
+        if any(item["session_dir"] != seed_dir
+               for split in ("validation", "test")
+               for item in manifest["splits"][split]):
+            raise RuntimeError("Validation/test must remain on the BC seed session")
+
     print(json.dumps({
         "status": "PASS",
         "checks": {name: list(value) for name, value in checks.items()},
         "intervention_ids": [row["_intervention_id"] for row in rows],
+        "aggregation": manifest["counts"],
+        "takeover_samples_in_train": len(round_train["sample_indices"]),
     }, indent=2))
 
 
