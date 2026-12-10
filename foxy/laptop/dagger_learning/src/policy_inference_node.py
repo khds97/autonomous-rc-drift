@@ -8,7 +8,7 @@ from rclpy.node import Node
 from std_msgs.msg import Float32MultiArray, String
 
 from driftmodel_msg.msg import PolicyInput
-from policy_inference import DAggerPolicyRunner
+from policy_inference import DAC_MAX_VOLTS, DAC_MIN_VOLTS, DAggerPolicyRunner
 
 
 class PolicyInferenceNode(Node):
@@ -22,6 +22,7 @@ class PolicyInferenceNode(Node):
             raise RuntimeError("Set the required 'checkpoint' parameter")
 
         self.runner = DAggerPolicyRunner(checkpoint, device="cpu")
+        self._out_of_range = False
         self.action_pub = self.create_publisher(
             Float32MultiArray, "/dagger/policy_action", 10)
         self.status_pub = self.create_publisher(
@@ -53,10 +54,30 @@ class PolicyInferenceNode(Node):
             if not (math.isfinite(steer) and math.isfinite(throttle)):
                 raise ValueError("non-finite policy output")
 
+            if not action["within_dac_range"]:
+                # A value outside the DAC range can never be output. Report it and
+                # do not publish the action; a real control path still needs its own
+                # clamping and fail-safe before it is connected.
+                self._publish_status(
+                    "out_of_range: steer={:.3f} throttle={:.3f} (DAC range {}-{} V), "
+                    "action withheld".format(
+                        steer, throttle, DAC_MIN_VOLTS, DAC_MAX_VOLTS))
+                if not self._out_of_range:
+                    self.get_logger().warning(
+                        "Policy output left the DAC range; withholding actions")
+                self._out_of_range = True
+                return
+            if self._out_of_range:
+                self.get_logger().info("Policy output is back in range")
+            self._out_of_range = False
+
             output = Float32MultiArray()
             output.data = [steer, throttle]
             self.action_pub.publish(output)
-            self._publish_status("ok")
+            if action["within_training_range"] is False:
+                self._publish_status("ok_outside_training_range")
+            else:
+                self._publish_status("ok")
         except Exception as exc:
             self._publish_status("inference error: {}".format(exc))
             self.get_logger().error("Policy inference failed: {}".format(exc))

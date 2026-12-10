@@ -2,7 +2,6 @@
 """Run a real saved checkpoint on one actual sample from a built DAgger session."""
 import argparse
 import json
-import math
 import sys
 
 from dataset_loader import DAggerDataset
@@ -30,24 +29,29 @@ def main():
             sample["fixed_image"], sample["rotating_image"],
             sample["imu"], sample["vehicle"])
         target = sample["expert_action"]
+        ranges_ok = bool(prediction["within_dac_range"])
         result = {
-            "status": "PASS",
+            "status": "PASS" if ranges_ok else "FAIL",
             "sample_index": sample["sample_index"],
             "target": {
                 "steer_voltage": float(target[0]),
                 "throttle_voltage": float(target[1]),
             },
-            "prediction": prediction,
+            "prediction": {
+                "steer_voltage": prediction["steer_voltage"],
+                "throttle_voltage": prediction["throttle_voltage"],
+            },
             "absolute_error": {
                 "steer_voltage": abs(prediction["steer_voltage"] - float(target[0])),
                 "throttle_voltage": abs(prediction["throttle_voltage"] - float(target[1])),
             },
-            "within_dac_range": all(
-                math.isfinite(value) and 0.0 <= value <= 3.3
-                for value in prediction.values()),
+            # A prediction outside 0-3.3 V cannot be output, so it fails the test.
+            "within_dac_range": ranges_ok,
+            # Informational: outside the labels seen in training (None if the checkpoint has no range).
+            "within_training_range": prediction["within_training_range"],
         }
         print(json.dumps(result, indent=2))
-        return 0
+        return 0 if ranges_ok else 1
     except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
         print("Checkpoint inference test failed: {}".format(exc), file=sys.stderr)
         return 2

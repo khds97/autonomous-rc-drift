@@ -6,7 +6,13 @@ import cv2
 import numpy as np
 import torch
 
-from policy_model import DAggerPolicy
+from policy_model import DAggerPolicy, check_architecture
+
+# Output range of the MCP4725 DACs that drive the transmitter inputs.
+DAC_MIN_VOLTS = 0.0
+DAC_MAX_VOLTS = 3.3
+# Allowed overshoot beyond the label range seen in training, as a fraction of that range.
+TRAINING_RANGE_MARGIN = 0.10
 
 
 class DAggerPolicyRunner(object):
@@ -17,6 +23,7 @@ class DAggerPolicyRunner(object):
         self.device = torch.device(
             device if device else ("cuda" if torch.cuda.is_available() else "cpu"))
         checkpoint = torch.load(checkpoint_path, map_location=self.device)
+        check_architecture(checkpoint)
         self.normalization = checkpoint["normalization"]
         self.image_width, self.image_height = checkpoint.get("image_size", [160, 120])
         config = checkpoint.get("model_config", {})
@@ -71,7 +78,23 @@ class DAggerPolicyRunner(object):
         action += np.asarray(action_stats["mean"], dtype=np.float32)
         if not np.isfinite(action).all():
             raise RuntimeError("Policy produced NaN or Inf")
+        steer, throttle = float(action[0]), float(action[1])
         return {
-            "steer_voltage": float(action[0]),
-            "throttle_voltage": float(action[1]),
+            "steer_voltage": steer,
+            "throttle_voltage": throttle,
+            # Outside the DAC range the value cannot be output at all.
+            "within_dac_range": all(
+                DAC_MIN_VOLTS <= value <= DAC_MAX_VOLTS for value in (steer, throttle)),
+            # Outside the labels seen in training the model is extrapolating (None if unknown).
+            "within_training_range": self._within_training_range((steer, throttle)),
         }
+
+    def _within_training_range(self, values):
+        stats = self.normalization["expert_action"]
+        if "min" not in stats or "max" not in stats:
+            return None
+        for value, low, high in zip(values, stats["min"], stats["max"]):
+            margin = (high - low) * TRAINING_RANGE_MARGIN
+            if value < low - margin or value > high + margin:
+                return False
+        return True
