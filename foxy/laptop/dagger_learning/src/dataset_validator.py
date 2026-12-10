@@ -14,7 +14,6 @@ from dataset_loader import (
     IMU_FIELDS,
     VEHICLE_FIELDS,
     EXPERT_FIELDS,
-    EXPERT_FLAG_FIELDS,
 )
 
 
