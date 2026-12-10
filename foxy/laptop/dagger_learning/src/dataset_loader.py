@@ -23,6 +23,7 @@ EXPERT_FIELDS = (
 )
 EXPERT_FLAG_FIELDS = (
     'seq', 'stm_ms', 'mode_flag', 'punishment_flag', 'intervention_id',
+    'intervention_elapsed_ns',
 )
 
 
