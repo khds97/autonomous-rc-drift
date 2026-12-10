@@ -245,8 +245,16 @@ def main():
                     'ros2', 'run', 'dagger_learning', 'dataset_builder.py',
                     '--session-dir', session_dir,
                 ], check=False)
-                metadata['dataset_status'] = (
-                    'completed' if result.returncode == 0 else 'failed')
+                if result.returncode == 0:
+                    validation_path = os.path.join(session_dir, 'dataset', 'validation.yaml')
+                    try:
+                        with open(validation_path, 'r') as stream:
+                            validation = json.load(stream)
+                        metadata['dataset_status'] = validation.get('status', 'completed')
+                    except (OSError, ValueError):
+                        metadata['dataset_status'] = 'completed'
+                else:
+                    metadata['dataset_status'] = 'failed'
             except KeyboardInterrupt:
                 # A second Ctrl+C during the build must still leave a final metadata file.
                 metadata['dataset_status'] = 'failed'
@@ -255,7 +263,9 @@ def main():
             metadata['dataset_status'] = 'not_built'
 
         metadata['status'] = (
-            'completed' if recorders_completed and metadata['dataset_status'] == 'completed'
+            metadata['dataset_status']
+            if recorders_completed and metadata['dataset_status'] in
+            ('completed', 'completed_no_labels')
             else 'failed')
         write_metadata(metadata_path, metadata)
 
