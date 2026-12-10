@@ -83,8 +83,7 @@ def main():
             continue
         raise RuntimeError("invalid settings accepted: {}".format(bad_settings))
 
-    # Rate limit: ramps in from neutral after a handoff and restarts after the
-    # operator had the car.
+    # Rate limit starts at neutral on the first-ever policy command.
     gate = make_gate(max_steer_step_v=0.1, max_throttle_step_v=0.05)
     gate.submit([2.0, 2.2], 0.0)
     ramp = []
@@ -93,13 +92,15 @@ def main():
         ramp.append((round(steer, 3), round(throttle, 3)))
     expect(ramp[0] == (1.61, 1.87), "first step must start from neutral: {}".format(ramp))
     expect(ramp[-1] == (2.0, 2.07), "ramp did not converge as expected: {}".format(ramp))
+
+    # Operator takeover sends nothing and preserves the last transmitted output.
     gate.next_command(False, 0.01, 0.07)
     gate.submit([2.0, 2.2], 0.07)
     decision, steer, throttle = gate.next_command(True, 0.01, 0.08)
-    expect((round(steer, 3), round(throttle, 3)) == (1.61, 1.87),
-           "ramp must restart from neutral after operator driving")
+    expect((round(steer, 3), round(throttle, 3)) == (2.0, 2.12),
+           "policy return must ramp from the last transmitted command, not neutral")
 
-    # A neutral command (stale action) also restarts the ramp.
+    # A neutral command (stale action) resets the ramp reference to neutral.
     gate.next_command(True, 0.01, 1.0)
     gate.submit([2.0, 2.2], 1.0)
     decision, steer, throttle = gate.next_command(True, 0.01, 1.01)
