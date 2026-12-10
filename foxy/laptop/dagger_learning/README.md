@@ -210,13 +210,14 @@ train/validation/test. This avoids leakage between adjacent frames from one
 takeover.
 
 * The split of an episode depends only on `--seed`, the session folder name and
-  the episode id, so it does not change when later rounds add more episodes and
-  test results stay comparable between rounds. Each split is guaranteed at least
-  one episode once three or more exist.
-* With fewer than three takeover episodes nothing can be held out. The command
-  then prints a warning, uses every episode for training, and records
-  `takeover_holdout: false` in `split.json` and `iteration.json`. Checkpoint
-  selection falls back to the seed demonstration validation in that case.
+  the episode id. Assignments are never rebalanced when later rounds add data,
+  so an old episode cannot migrate between train/validation/test and contaminate
+  longitudinal evaluation.
+* Hash buckets are not guaranteed to all contain an episode, even with three or
+  more takeovers. If any bucket is empty, the command prints a warning, records
+  the missing bucket names, and sets `takeover_holdout: false`. It does not
+  move old episodes to manufacture a holdout; checkpoint selection falls back
+  to the seed demonstration validation until all three buckets are populated.
 * Training samples of the same session that lie within `--gap` samples of a
   held-out episode are dropped (`embargo_dropped_train_samples`).
 The seed's demonstration validation loss and the takeover validation loss are
