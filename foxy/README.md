@@ -239,8 +239,10 @@ behavior cloning on operator-labeled rows. The HG-DAgger collection and
 aggregation workflow uses the STM32 control-source flag to retain only stable
 RC/operator labels, tags manual takeover episodes, and re-trains from scratch on
 the original demonstrations plus all supplied takeover sessions. Automatic
-uncertainty-based takeover alerts and actuator commands are not implemented;
-policy predictions remain observation-only.
+uncertainty-based takeover alerts are not implemented. An opt-in command bridge
+(`drive:=true`, in `rc_interface`) sends the policy action to the STM32 with
+clamping and stale-command fail-safes; without it predictions are
+observation-only.
 
 ### Legacy loop (`driftmodel`)
 
@@ -317,7 +319,8 @@ The table separates component checks, data-pipeline checks, and full vehicle int
 | Dataset validator | Implemented structural checks, timestamp-match summaries, image byte-range checks, non-finite checks, per-field statistics, and categorical expert-flag counts. The latest categorical-flag output change still requires a fresh local run to confirm. Dataset semantics and suitability for training remain to be reviewed. |
 | `tire_pwm_ablation.py` | Tested on synthetic sessions with and without a leak. It has not been run on a real session, so whether `tire_pwm` stays a model input is open. |
 | Training pipeline (`dataset_split.py`, `train_policy.py`, `evaluate_policy.py`) | Run end to end with PyTorch on CPU on synthetic sessions: split, training with and without `tire_pwm`, evaluation against a training-mean baseline, and checkpoint inference giving the same outputs. It has not been run on real driving data; the only real session so far is almost entirely stationary, so it cannot tell whether the model learns to drive. |
-| Live policy input and inference (`dagger.launch.py`, `policy_inference_node.py`) | The unified C++ node was built against a stubbed ROS layer with real JPEG data, a ThreadSanitizer run, and injected faults. The ROS 2 build, `ros2 launch` and the Python node have not been run, and end-to-end latency has not been measured. Predictions are published only; nothing is sent to the STM32. |
+| Live policy input and inference (`dagger.launch.py`, `policy_inference_node.py`) | The unified C++ node was built against a stubbed ROS layer with real JPEG data, a ThreadSanitizer run, and injected faults. The ROS 2 build, `ros2 launch` and the Python node have not been run, and end-to-end latency has not been measured. Predictions are published; by default nothing is sent to the STM32. |
+| Policy command bridge (`rc_interface`, `drive:=true`) | The safety rules (`policy_command.py`) have a unit test, and the node was run against stand-in ROS and serial modules: nothing is written unless enabled, nothing while the operator drives, neutral on stale action or lost telemetry, clamping, ramp-in, neutral on shutdown, fatal stop on write failure. The ROS build, the launch file, a real serial port and the car have not been tried, and the camera-to-command latency has not been measured. |
 | Legacy preprocessing, training, DAgger loop, and environment | Python tests used a fake serial port, fake environment, and stubbed ROS modules. Training was exercised on the historical Noetic dataset converted to the then-current format; this does not verify training on the current Foxy dataset. |
 | Full vehicle integration and autonomous drifting | Not yet validated as an integrated system. Physical operation of the complete vehicle sensor path, STM32 command interface, laptop workflow, manual takeover, and autonomous drift behavior remains outstanding. |
 

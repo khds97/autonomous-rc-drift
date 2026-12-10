@@ -23,6 +23,11 @@ ros2 launch dagger_learning dagger.launch.py mode:=infer \
 # Record + live inference from the same C++ sensor subscriptions.
 ros2 launch dagger_learning dagger.launch.py mode:=both \
   checkpoint:=~/ros2_ws/dagger_data/models/drift_policy/best_policy.pt
+
+# Let the policy drive while the STM32 is in laptop mode (see section 5b).
+ros2 launch dagger_learning dagger.launch.py mode:=both drive:=true \
+  checkpoint:=~/ros2_ws/dagger_data/models/drift_policy/best_policy.pt \
+  throttle_max_v:=1.95
 ```
 
 For `record` and `both`, the launch starts `session_manager.py`, which
@@ -34,7 +39,8 @@ recording and policy-input preparation from the same callbacks; it does not
 subscribe to the raw topics twice.
 
 The launch stops with an error message if `mode` is not `record`, `infer` or
-`both`, or if `checkpoint` is missing for `infer` and `both`. The session manager
+`both`, if `checkpoint` is missing for `infer` and `both`, if `drive` is not
+`true` or `false`, or if `drive:=true` is combined with `mode:=record`. The session manager
 is given up to 300 s to shut down, because it has to drain the recorders and
 build the dataset after Ctrl+C.
 
@@ -52,8 +58,9 @@ lost between the Raspberry Pi and the laptop.
 
 Start the Raspberry Pi sensor publishers before launching. Power the STM32
 board for `record` and `both`. The `checkpoint` argument is required for
-`infer` and `both`. Predictions are published for observation only and are
-not sent to the STM32 actuator interface.
+`infer` and `both`. By default (`drive:=false`) predictions are published for
+observation only and nothing is written to the STM32. `drive:=true` turns on
+the guarded command bridge described in section 5b.
 
 ## 2. Dataset generation and alignment
 
@@ -160,22 +167,21 @@ Keep the original BC demonstration session and pass it together with every
 completed takeover session when retraining. The script aggregates samples by
 reference; it does not duplicate the image data.
 
-**Current actuator limitation:** `mode:=both` records sensors and publishes
-policy predictions, but the current inference node does not transmit those
-predictions to the STM32. Therefore this commit implements label-safe
-collection, aggregation and retraining, not a complete autonomous rollout.
-Do not switch the car to laptop mode expecting this node to drive it. A
-validated policy-to-STM32 command bridge is still required before collecting
-genuine model-induced takeover states.
+Collecting takeover data from the policy's own mistakes needs the policy to
+drive the car. That path is the command bridge in section 5b. Without
+`drive:=true` nothing is sent to the STM32, and a `mode:=both` session records
+only what the operator and the physical switch do.
 
 ```bash
-# Until a validated policy-to-STM32 command bridge exists, record only while
-# the RC transmitter is the active controller. This verifies PA1 mode logging.
-ros2 launch dagger_learning dagger.launch.py mode:=record \
-  output_dir:=~/dagger_data serial_port:=/dev/ACMSTM32
+# Round of HG-DAgger collection: the policy drives while the STM32 is in laptop
+# mode, the operator takes the car back with the physical switch.
+# throttle_max_v:=1.95 is only an example of a narrow window; choose your own.
+ros2 launch dagger_learning dagger.launch.py mode:=both drive:=true \
+  checkpoint:=~/dagger_data/models/drift_policy/best_policy.pt \
+  output_dir:=~/dagger_data serial_port:=/dev/ACMSTM32 throttle_max_v:=1.95
 
 # Stop with Ctrl+C. The session manager builds dataset/samples.csv automatically.
-# Use mode:=both for inference monitoring only; it does not drive the car.
+# mode:=record keeps recording operator-only sessions; it never drives.
 
 # Aggregate the original BC demonstration and all completed HG-DAgger sessions,
 # then retrain a fresh policy from scratch.
@@ -184,7 +190,8 @@ ros2 run dagger_learning dagger_iteration.py \
   --session-dir ~/dagger_data/session_HG_ROUND_001 \
   --session-dir ~/dagger_data/session_HG_ROUND_002 \
   --session-dir ~/dagger_data/session_HG_ROUND_003 \
-  --output-dir ~/dagger_data/iterations/iteration_001
+  --output-dir ~/dagger_data/iterations/iteration_001 \
+  --final-retrain
 ```
 
 The output contains `split.json`, `model/best_policy.pt`,
@@ -197,13 +204,26 @@ warning; they do not fail the iteration. Their session metadata is marked
 
 Takeover samples are grouped by the complete `(session, intervention_id)`
 episode. Episodes, never individual frames, are assigned disjointly to
-train/validation/test. At least three distinct takeover episodes are required
-to populate all three splits; otherwise the command stops with the number of
-episodes found. This avoids leakage between adjacent frames from one takeover.
+train/validation/test. This avoids leakage between adjacent frames from one
+takeover.
+
+* The split of an episode depends only on `--seed`, the session folder name and
+  the episode id, so it does not change when later rounds add more episodes and
+  test results stay comparable between rounds. Each split is guaranteed at least
+  one episode once three or more exist.
+* With fewer than three takeover episodes nothing can be held out. The command
+  then prints a warning, uses every episode for training, and records
+  `takeover_holdout: false` in `split.json` and `iteration.json`. Checkpoint
+  selection falls back to the seed demonstration validation in that case.
+* Training samples of the same session that lie within `--gap` samples of a
+  held-out episode are dropped (`embargo_dropped_train_samples`).
 The seed's demonstration validation loss and the takeover validation loss are
 recorded separately. When takeover validation episodes exist, early stopping
-selects the checkpoint using `intervention_val_loss`; demonstration loss
-remains a separate diagnostic. After training, the selected checkpoint is
+selects the checkpoint using `intervention_val_loss`. An epoch is eligible only
+if its demonstration validation loss is at most `--demo-regression-tolerance`
+(default 1.5) times the best demonstration loss seen so far, so fitting the
+takeovers cannot silently erase the original demonstrations
+(`eligible` in `training_history.json`). After training, the selected checkpoint is
 evaluated once on the held-out test episodes and both demonstration and
 intervention test losses are written to `test_metrics.json`.
 
@@ -222,10 +242,50 @@ re-trains from scratch on the full aggregated dataset to avoid forgetting the
 original BC demonstrations; always include the original BC session in the
 command.
 
+With few takeover episodes the held-out train/validation/test episodes are most
+of the takeover data. `--final-retrain` therefore fits a second model on all
+splits for exactly the best epoch count of the selection run and writes it to
+`model_final/best_policy.pt` (`final_checkpoint` in `iteration.json`). It has no
+held-out metrics of its own; the numbers of the selection run in `model/` are
+the ones to read, and `model_final` is the one to deploy.
+
 This implements the human-operated gating and aggregation/retraining loop.
-Automatic uncertainty-based takeover alerts are not included yet; the human
-still decides when to switch control. Policy predictions are not transmitted
-to the STM32 and this workflow does not make the car autonomously drive.
+Automatic uncertainty-based takeover alerts are not included; the human still
+decides when to switch control.
+
+### 5b. Policy command bridge (`drive:=true`)
+
+`rc_interface` owns the STM32 serial port, so it also forwards the policy action
+`/dagger/policy_action` to the board. It is off unless `drive:=true` is given.
+The board still decides who drives: laptop commands are applied only while the
+PA1 switch selects the laptop and the PA0 block is not active, and the firmware
+falls back to neutral after 200 ms without a command. The bridge adds these
+rules on the laptop (all in `rc_interface/src/policy_command.py`):
+
+| Situation | What is sent |
+| --- | --- |
+| STM32 reports operator mode | nothing |
+| No STM32 telemetry for 0.5 s, or none yet | neutral (nothing before the first line) |
+| Laptop mode, no action yet or newest action older than 0.15 s | neutral |
+| Laptop mode, fresh action | the action, clamped to the configured window |
+| Malformed action (not two finite numbers) | rejected, never sent |
+| Node stops | neutral |
+| Serial write fails | node shuts down; the firmware times out to neutral |
+
+The newest fresh action is repeated at 50 Hz so the firmware watchdog stays
+fed. Launch arguments `steer_min_v`, `steer_max_v`, `throttle_min_v`,
+`throttle_max_v` narrow the voltage window, and `max_steer_step_v`,
+`max_throttle_step_v` limit the change per command (0 = off), which ramps the car
+in from neutral after each handoff. For a first drive use a narrow throttle
+window and a small step, for example `throttle_max_v:=1.95
+max_throttle_step_v:=0.01`, and keep a hand on the switch. Use decimal
+numbers. Sessions started with `drive:=true` have `policy_output: true` in
+`metadata.yaml`.
+
+Action age is measured from the moment the bridge receives it. The time between
+the camera frame and the action (image decoding plus PyTorch) is not included
+and has not been measured. The bridge has been tested only with stand-in ROS and
+serial layers; it has not moved the car and has not been built with ROS.
 
 Run the hardware-independent labeling test:
 
@@ -243,7 +303,9 @@ ros2 run dagger_learning evaluate_policy.py \
 ```
 
 This writes `test_metrics.json` and `test_predictions.csv`. The test split
-is not used for training or normalization.
+is not used for training or normalization. For HG-DAgger manifests the metrics
+are also reported per label group (`groups.demonstration`, `groups.intervention`),
+and `test_predictions.csv` has a `label_group` column.
 
 Each output also reports a baseline that always predicts the training mean
 (`baseline_rmse`, `baseline_mae`) and `rmse_ratio_to_baseline`. A ratio near
@@ -303,14 +365,16 @@ the label range seen in training, so the model is extrapolating.
 
 **Safety boundary:** this node only publishes predictions. It does not open
 the STM32 serial port, transmit commands, switch control modes, or actuate the
-car. Keep policy output disconnected from the actuator path until offline
-metrics, live input synchronization, output range, manual override, and a
-separate fail-safe control interface have been validated.
+car. Predictions reach the car only through the separate, opt-in command bridge
+(section 5b, `drive:=true`). Keep that off until offline metrics, live input
+synchronization, output range and the manual override have been checked.
 
 ## 9. Development smoke tests
 
 ```bash
 ros2 run dagger_learning dataset_split_smoke_test.py
+ros2 run dagger_learning hg_dagger_smoke_test.py
+ros2 run rc_interface policy_command_smoke_test.py
 ros2 run dagger_learning model_smoke_test.py
 ros2 run dagger_learning torch_dataset_smoke_test.py --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
 ```

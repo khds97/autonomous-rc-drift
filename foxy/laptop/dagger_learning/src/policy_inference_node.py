@@ -34,7 +34,8 @@ class PolicyInferenceNode(Node):
 
         self.get_logger().info(
             "Policy loaded. Subscribing only to C++ bridge output "
-            "/dagger/policy_input; publishing predictions, not actuator commands.")
+            "/dagger/policy_input; publishing predictions. This node never touches "
+            "the serial port; rc_interface sends them to the car when drive is on.")
 
     def _publish_status(self, message):
         status = String()
@@ -56,8 +57,8 @@ class PolicyInferenceNode(Node):
 
             if not action["within_dac_range"]:
                 # A value outside the DAC range can never be output. Report it and
-                # do not publish the action; a real control path still needs its own
-                # clamping and fail-safe before it is connected.
+                # do not publish the action. The command bridge then sees no new
+                # action and falls back to neutral once the last one is too old.
                 self._publish_status(
                     "out_of_range: steer={:.3f} throttle={:.3f} (DAC range {}-{} V), "
                     "action withheld".format(

@@ -19,6 +19,25 @@ def mode_is_recording(mode):
 
 VALID_MODES = ("record", "infer", "both")
 
+# Command bridge limits. The defaults match the rc_interface node, so leaving them
+# alone does not restrict the policy beyond the 0-3.3 V DAC range.
+BRIDGE_LIMITS = (
+    ("steer_min_v", "0.0", "lowest steering voltage the bridge may send"),
+    ("steer_max_v", "3.3", "highest steering voltage the bridge may send"),
+    ("throttle_min_v", "0.0", "lowest throttle voltage the bridge may send"),
+    ("throttle_max_v", "3.3", "highest throttle voltage the bridge may send"),
+    ("max_steer_step_v", "0.0", "largest steering change per command, 0 = no limit"),
+    ("max_throttle_step_v", "0.0", "largest throttle change per command, 0 = no limit"),
+)
+
+
+def bridge_limit_pieces(prefix):
+    """prefix + name:=value for each bridge limit; float() makes '2' arrive as 2.0."""
+    return [
+        [prefix + name + ":=", PythonExpression(["float('", LaunchConfiguration(name), "')"])]
+        for name, _, _ in BRIDGE_LIMITS
+    ]
+
 
 def check_arguments(context, *args, **kwargs):
     """Stop early with a clear message instead of launching nothing."""
@@ -29,20 +48,39 @@ def check_arguments(context, *args, **kwargs):
             ", ".join(VALID_MODES), mode))
     if mode in ("infer", "both") and not checkpoint:
         raise RuntimeError("mode:={} needs checkpoint:=/path/to/best_policy.pt".format(mode))
+    drive = context.perform_substitution(LaunchConfiguration("drive"))
+    if drive not in ("true", "false"):
+        raise RuntimeError("drive must be true or false, got '{}'".format(drive))
+    if drive == "true" and mode == "record":
+        raise RuntimeError("drive:=true needs mode:=infer or mode:=both so a policy is running")
+    for name, _, _ in BRIDGE_LIMITS:
+        value = context.perform_substitution(LaunchConfiguration(name))
+        try:
+            float(value)
+        except ValueError:
+            raise RuntimeError("{} must be a number, got '{}'".format(name, value))
     return []
 
 
-def session_manager_process(mode, output_dir, serial_port, ready_timeout):
+def session_manager_process(mode, output_dir, serial_port, ready_timeout, drive):
+    command = [
+        "ros2", "run", "dagger_learning", "session_manager.py",
+        "--mode", mode,
+        "--output-dir", output_dir,
+        "--serial-port", serial_port,
+        "--ready-timeout", ready_timeout,
+    ]
+    if drive:
+        command.append("--drive")
+        command.extend(bridge_limit_pieces("--bridge-param="))
     arguments = dict(
-        cmd=[
-            "ros2", "run", "dagger_learning", "session_manager.py",
-            "--mode", mode,
-            "--output-dir", output_dir,
-            "--serial-port", serial_port,
-            "--ready-timeout", ready_timeout,
-        ],
+        cmd=command,
         output="screen",
-        condition=mode_is_recording(mode),
+        # One variant runs without --drive, the other with it.
+        condition=IfCondition(PythonExpression([
+            "('", mode, "' == 'record' or '", mode, "' == 'both') and '",
+            LaunchConfiguration("drive"), "' == '", "true" if drive else "false", "'"
+        ])),
     )
     # Stopping takes a while: both recorders drain their queues and the dataset
     # is built. The default 5 s + 5 s would kill the session manager part way
@@ -53,6 +91,26 @@ def session_manager_process(mode, output_dir, serial_port, ready_timeout):
             sigterm_timeout="300", sigkill_timeout="10", **arguments)
     except TypeError:
         return ExecuteProcess(**arguments)
+
+
+def telemetry_bridge_process(mode, serial_port):
+    """Infer-only driving: a telemetry-only rc_interface owns the STM32 port."""
+    command = [
+        "ros2", "run", "rc_interface", "interface_node.py",
+        "--ros-args",
+        "-p", "record:=false",
+        "-p", "enable_policy_output:=true",
+        "-p", ["serial_port:=", serial_port],
+    ]
+    for piece in bridge_limit_pieces(""):
+        command.extend(["-p", piece])
+    return ExecuteProcess(
+        cmd=command,
+        output="screen",
+        condition=IfCondition(PythonExpression([
+            "'", mode, "' == 'infer' and '", LaunchConfiguration("drive"), "' == 'true'"
+        ])),
+    )
 
 
 def generate_launch_description():
@@ -80,13 +138,26 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "ready_timeout", default_value="30.0",
             description="Seconds to wait for all sensor and STM32 streams"),
+        DeclareLaunchArgument(
+            "drive", default_value="false",
+            description="true: send policy actions to the STM32 while it reports laptop "
+                        "mode (mode:=infer or mode:=both). Default false never drives."),
 
+    ] + [
+        DeclareLaunchArgument(name, default_value=default, description=text)
+        for name, default, text in BRIDGE_LIMITS
+    ] + [
         # Must come after the argument declarations so their values exist.
         OpaqueFunction(function=check_arguments),
 
         # Recording modes use session_manager so the STM32 expert recorder,
         # shared START signal, shutdown, and dataset builder remain coordinated.
-        session_manager_process(mode, output_dir, serial_port, ready_timeout),
+        session_manager_process(mode, output_dir, serial_port, ready_timeout, False),
+        session_manager_process(mode, output_dir, serial_port, ready_timeout, True),
+
+        # Infer-only driving has no session manager, so a telemetry-only
+        # rc_interface owns the serial port and forwards the policy action.
+        telemetry_bridge_process(mode, serial_port),
 
         # In infer-only mode there is no session manager or writer. The same
         # C++ sensor node receives raw topics and publishes compact policy input.

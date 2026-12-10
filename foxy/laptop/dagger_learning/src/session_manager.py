@@ -28,6 +28,8 @@ def write_metadata(path, values):
             out.write('end_time: {}\n'.format(yaml_string(values['end_time'])))
             out.write('end_time_ns: {}\n'.format(values['end_time_ns']))
         out.write('serial_port: {}\n'.format(yaml_string(values['serial_port'])))
+        out.write('policy_output: {}\n'.format(
+            'true' if values.get('policy_output') else 'false'))
         out.write('dataset_status: {}\n'.format(values.get('dataset_status', 'not_built')))
         out.write('recorders:\n')
         for name in ('sensor', 'expert'):
@@ -91,9 +93,22 @@ def main():
     parser.add_argument('--output-dir', default='dagger_data')
     parser.add_argument('--serial-port', default='/dev/ACMSTM32')
     parser.add_argument(
+        '--drive', action='store_true',
+        help='send policy actions to the STM32 while it reports laptop mode '
+             '(needs --mode both)')
+    parser.add_argument(
+        '--bridge-param', action='append', default=[], metavar='NAME:=VALUE',
+        help='extra rc_interface parameter for the command bridge, e.g. throttle_max_v:=2.0; '
+             'repeat for several')
+    parser.add_argument(
         '--ready-timeout', type=float, default=30.0,
         help='seconds to wait until both recorders receive their first data (default %(default)s)')
     args = parser.parse_args()
+    if args.drive and args.mode != 'both':
+        parser.error('--drive needs --mode both, because the policy must be running')
+    for item in args.bridge_param:
+        if ':=' not in item or item.startswith(':='):
+            parser.error('--bridge-param must look like NAME:=VALUE, got ' + item)
 
     start_ns = time.time_ns()
     start_iso = datetime.fromtimestamp(start_ns / 1e9).astimezone().isoformat()
@@ -109,6 +124,7 @@ def main():
         'start_time': start_iso,
         'start_time_ns': start_ns,
         'serial_port': args.serial_port,
+        'policy_output': bool(args.drive),
         'sensor_exit_code': None,
         'expert_exit_code': None,
         'sensor_writer_status': 'unknown',
@@ -139,7 +155,8 @@ def main():
             '-p', 'session_id:=' + session_id,
             '-p', 'start_time_ns:=' + str(start_ns),
             '-p', 'serial_port:=' + args.serial_port,
-        ],
+            '-p', 'enable_policy_output:={}'.format('true' if args.drive else 'false'),
+        ] + [part for item in args.bridge_param for part in ('-p', item)],
     }
 
     processes = {}
