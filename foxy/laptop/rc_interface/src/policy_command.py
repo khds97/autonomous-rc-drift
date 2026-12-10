@@ -5,13 +5,13 @@ It decides, once per send tick, whether to send nothing, the policy action, or
 the neutral command, and it never lets an unchecked value reach the serial port.
 
 Rules, in order:
-  1. The operator drives (STM32 mode 0): send nothing. The board ignores the
-     laptop in that mode anyway, and staying silent means a stale command can
-     never be waiting when the switch is flipped to the laptop.
+  1. The operator drives (STM32 mode 0): send nothing and preserve the last
+     transmitted policy output. The STM32 selects the operator input; its
+     existing 200 ms command watchdog remains responsible for command timeout.
   2. No fresh STM32 telemetry: the laptop cannot tell who drives, send neutral.
   3. No action yet, or the newest action is older than max_action_age_s: neutral.
   4. Otherwise send the newest action, clamped to the configured voltage window
-     and, optionally, rate limited so the car ramps in from neutral.
+     and optionally rate limited from the last command actually transmitted.
 """
 import math
 
@@ -94,8 +94,9 @@ class PolicyCommandGate:
             self.counters['sent_neutral'] += 1
             return (NEUTRAL_NO_TELEMETRY,) + self.neutral
         if not laptop_driving:
-            # Whoever holds the car next starts the ramp from neutral again.
-            self._last_output = self.neutral
+            # The STM32 is selecting the operator input. Do not overwrite its
+            # stored laptop command or reset the bridge's last transmitted output:
+            # a quick return to laptop mode should preserve driving continuity.
             self.counters['idle_ticks'] += 1
             return IDLE, None, None
         if self._action is None:
