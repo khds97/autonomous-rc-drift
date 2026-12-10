@@ -209,6 +209,7 @@ def main():
         optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
         history = []
         best_loss = float("inf")
+        best_metric = "intervention_val_loss"
         best_epoch = 0
         stale_epochs = 0
         checkpoint_path = os.path.join(output_dir, "best_policy.pt")
@@ -225,12 +226,20 @@ def main():
                 demo_val_loss, intervention_val_loss,
                 len(validation_demo) if validation_demo is not None else 0,
                 len(validation_intervention) if validation_intervention is not None else 0)
+            # HG-DAgger's target distribution drives checkpoint selection whenever
+            # held-out takeover episodes exist. The BC metric remains visible.
+            selection_metric = ("intervention_val_loss" if intervention_val_loss is not None
+                                else "demonstration_val_loss")
+            selection_loss = (intervention_val_loss if intervention_val_loss is not None
+                              else demo_val_loss)
             record = {
                 "epoch": epoch,
                 "train_mse_normalized": train_loss,
                 "demonstration_val_loss": demo_val_loss,
                 "intervention_val_loss": intervention_val_loss,
                 "combined_val_loss": validation_loss,
+                "selection_metric": selection_metric,
+                "selection_loss": selection_loss,
             }
             history.append(record)
             print("epoch {:03d}/{:03d} train={:.6f} demo_val={} intervention_val={} combined_val={:.6f}".format(
@@ -238,8 +247,9 @@ def main():
                 "n/a" if demo_val_loss is None else "{:.6f}".format(demo_val_loss),
                 "n/a" if intervention_val_loss is None else "{:.6f}".format(intervention_val_loss),
                 validation_loss), flush=True)
-            if validation_loss < best_loss:
-                best_loss = validation_loss
+            if selection_loss < best_loss:
+                best_loss = selection_loss
+                best_metric = selection_metric
                 best_epoch = epoch
                 stale_epochs = 0
                 torch.save({
@@ -255,7 +265,9 @@ def main():
                     },
                     "output_schema": ["steer_voltage", "throttle_voltage"],
                     "best_epoch": best_epoch,
-                    "validation_mse_normalized": best_loss,
+                    "validation_mse_normalized": validation_loss,
+                    "checkpoint_selection_metric": best_metric,
+                    "checkpoint_selection_loss": best_loss,
                     "validation_components": {
                         "demonstration": demo_val_loss,
                         "intervention": intervention_val_loss,
@@ -303,7 +315,8 @@ def main():
         with open(os.path.join(output_dir, "training_history.json"), "w") as stream:
             json.dump({
                 "history": history, "best_epoch": best_epoch,
-                "best_combined_validation_loss": best_loss,
+                "best_selection_metric": best_metric,
+                "best_selection_validation_loss": best_loss,
                 "intervention_weight": args.intervention_weight,
                 "intervention_weight_seconds": args.intervention_weight_seconds,
                 "source_sessions": [
@@ -314,7 +327,8 @@ def main():
             stream.write("\n")
         print(json.dumps({
             "status": "trained", "checkpoint": checkpoint_path,
-            "best_epoch": best_epoch, "best_combined_validation_loss": best_loss,
+            "best_epoch": best_epoch, "best_selection_metric": best_metric,
+            "best_selection_validation_loss": best_loss,
             "validation": {
                 "demonstration": history[best_epoch - 1]["demonstration_val_loss"],
                 "intervention": history[best_epoch - 1]["intervention_val_loss"],
