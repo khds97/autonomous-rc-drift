@@ -35,7 +35,8 @@ constexpr std::size_t kImageBytes = kImageWidth * kImageHeight;
 constexpr int64_t kRotatingToleranceNs = 50000000LL;
 constexpr int64_t kImuToleranceNs = 10000000LL;
 constexpr int64_t kSensorsToleranceNs = 20000000LL;
-constexpr int64_t kSyncWaitNs = 50000000LL;
+// Longest time a frame can wait for its partners: the largest stream tolerance.
+constexpr int64_t kMaxSyncWaitNs = kRotatingToleranceNs;
 
 int64_t steadyNowNs()
 {
@@ -373,6 +374,16 @@ private:
     return best_delta <= tolerance_ns ? best : nullptr;
   }
 
+  // True when the nearest sample for this anchor can no longer change.
+  template<typename T>
+  static bool decided(
+    const std::deque<TimedValue<T>> & buffer, int64_t anchor_ns, int64_t tolerance_ns,
+    int64_t now_ns)
+  {
+    if (!buffer.empty() && buffer.back().receive_ns >= anchor_ns) return true;
+    return now_ns - anchor_ns >= tolerance_ns;
+  }
+
   static bool decodeAndResize(
     const sensor_msgs::msg::CompressedImage & message,
     std::array<uint8_t, kImageBytes> & output)
@@ -396,7 +407,16 @@ private:
     const int64_t now_ns = steadyNowNs();
     while (!fixed_pending_.empty()) {
       const auto fixed = fixed_pending_.front();
-      if (now_ns - fixed.receive_ns < kSyncWaitNs) break;
+      // A frame is released as soon as the nearest sample of every stream is known,
+      // which is the same choice dataset_builder.py makes offline. The nearest one is
+      // known once a sample at or after the frame has arrived, or once the stream's
+      // tolerance has passed (a later sample could not be close enough any more).
+      if (!decided(rotating_buffer_, fixed.receive_ns, kRotatingToleranceNs, now_ns) ||
+        !decided(imu_buffer_, fixed.receive_ns, kImuToleranceNs, now_ns) ||
+        !decided(sensors_buffer_, fixed.receive_ns, kSensorsToleranceNs, now_ns))
+      {
+        break;
+      }
       fixed_pending_.pop_front();
 
       const auto * rotating = nearest(rotating_buffer_, fixed.receive_ns, kRotatingToleranceNs);
@@ -424,7 +444,7 @@ private:
     }
 
     const int64_t oldest_needed = fixed_pending_.empty() ?
-      now_ns - kSyncWaitNs - kRotatingToleranceNs :
+      now_ns - kMaxSyncWaitNs - kRotatingToleranceNs :
       fixed_pending_.front().receive_ns - kRotatingToleranceNs;
     pruneOld(rotating_buffer_, oldest_needed);
     pruneOld(imu_buffer_, oldest_needed);
