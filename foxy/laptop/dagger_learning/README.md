@@ -82,7 +82,8 @@ ros2 run dagger_learning dataset_builder.py --session-dir ~/dagger_data/session_
 Use one or more completed session directories. With three or more sessions,
 whole sessions are assigned to separate splits. With one or two sessions,
 chronological splits use an embargo gap to reduce adjacent-frame leakage.
-Only operator-driven samples (`mode_flag == 0`) are included as expert labels.
+Only stable operator-driven samples are included as expert labels. New datasets
+use `expert_label_valid == 1`; legacy datasets fall back to `mode_flag == 0`.
 
 ```bash
 ros2 run dagger_learning dataset_split.py \
@@ -131,8 +132,8 @@ ros2 run dagger_learning tire_pwm_ablation.py \
   --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
 ```
 
-It needs at least 300 operator rows and is only meaningful on a session where
-the car actually moved. Then compare two full trainings, with and without
+It needs at least 300 stable expert-labeled operator rows and is only meaningful
+on a session where the car actually moved. Then compare two full trainings, with and without
 `--exclude-tire-pwm`, on the same split.
 
 ## 5. HG-DAgger human takeover, dataset aggregation and retraining
@@ -186,20 +187,36 @@ ros2 run dagger_learning dagger_iteration.py \
 ```
 
 The output contains `split.json`, `model/best_policy.pt`,
-`model/training_history.json`, and `iteration.json`. The first supplied
-session is the original BC seed: it is split chronologically into train,
-validation and test with an embargo gap. Every later session is included
-completely in the training split, so takeover data is not accidentally assigned
-only to validation or test. Validation and test remain fixed on the seed
-session; evaluate separately on a new held-out session before claiming
-generalization to intervention states. Every training sample must have a valid
-operator label. Older sessions without `expert_label_valid` remain supported
-through the legacy `mode_flag == 0` filter.
+`model/training_history.json`, `model/test_metrics.json`, and
+`iteration.json`. The original BC session is explicitly selected with
+`--seed-session` and split chronologically into train/validation/test with an
+embargo gap. Later sessions with no valid expert labels are skipped with a
+warning; they do not fail the iteration. Their session metadata is marked
+`completed_no_labels`, not failed.
+
+Takeover samples are grouped by the complete `(session, intervention_id)`
+episode. Episodes, never individual frames, are assigned disjointly to
+train/validation/test. At least three distinct takeover episodes are required
+to populate all three splits; otherwise the command stops with the number of
+episodes found. This avoids leakage between adjacent frames from one takeover.
+The seed's demonstration validation loss and the takeover validation loss are
+recorded separately. When takeover validation episodes exist, early stopping
+selects the checkpoint using `intervention_val_loss`; demonstration loss
+remains a separate diagnostic. After training, the selected checkpoint is
+evaluated once on the held-out test episodes and both demonstration and
+intervention test losses are written to `test_metrics.json`.
+
+`iteration.json` also records takeover count, labeled sample count and
+estimated duration per source session. Duration is derived from the maximum
+camera-sample elapsed time in each takeover episode. Older sessions without
+`expert_label_valid` remain supported through the legacy `mode_flag == 0`
+filter.
 
 By default, takeover and original demonstration samples have equal loss
-weight. Set `--intervention-weight 1.5` to give takeover samples 1.5 times
-the training loss weight after confirming that the intervention data is
-representative. Validation and test metrics remain unweighted. Each iteration
+weight. Set `--intervention-weight 1.5 --intervention-weight-seconds 3` to
+give only the first three seconds after each takeover 1.5 times the training
+loss weight; later manual driving in the same episode receives normal weight.
+Validation and test metrics remain unweighted. Each iteration
 re-trains from scratch on the full aggregated dataset to avoid forgetting the
 original BC demonstrations; always include the original BC session in the
 command.
