@@ -19,13 +19,13 @@ def mode_is_recording(mode):
 
 VALID_MODES = ("record", "infer", "both")
 
-# Command bridge limits. The defaults match the rc_interface node, so leaving them
-# alone does not restrict the policy beyond the 0-3.3 V DAC range.
+# A negative sentinel makes driving fail closed until the user supplies
+# measured/calibrated bounds for this particular car and transmitter.
 BRIDGE_LIMITS = (
-    ("steer_min_v", "0.0", "lowest steering voltage the bridge may send"),
-    ("steer_max_v", "3.3", "highest steering voltage the bridge may send"),
-    ("throttle_min_v", "0.0", "lowest throttle voltage the bridge may send"),
-    ("throttle_max_v", "3.3", "highest throttle voltage the bridge may send"),
+    ("steer_min_v", "-1.0", "calibrated lowest steering voltage"),
+    ("steer_max_v", "-1.0", "calibrated highest steering voltage"),
+    ("throttle_min_v", "-1.0", "calibrated lowest throttle voltage"),
+    ("throttle_max_v", "-1.0", "calibrated highest throttle voltage"),
     ("max_steer_step_v", "0.0", "largest steering change per command, 0 = no limit"),
     ("max_throttle_step_v", "0.0", "largest throttle change per command, 0 = no limit"),
 )
@@ -53,12 +53,21 @@ def check_arguments(context, *args, **kwargs):
         raise RuntimeError("drive must be true or false, got '{}'".format(drive))
     if drive == "true" and mode == "record":
         raise RuntimeError("drive:=true needs mode:=infer or mode:=both so a policy is running")
+    bridge_values = {}
     for name, _, _ in BRIDGE_LIMITS:
         value = context.perform_substitution(LaunchConfiguration(name))
         try:
-            float(value)
+            bridge_values[name] = float(value)
         except ValueError:
             raise RuntimeError("{} must be a number, got '{}'".format(name, value))
+    if drive == "true":
+        for axis in ("steer", "throttle"):
+            low = bridge_values[axis + "_min_v"]
+            high = bridge_values[axis + "_max_v"]
+            if not (0.0 <= low < high <= 3.3):
+                raise RuntimeError(
+                    "drive:=true requires calibrated {}_min_v and {}_max_v "
+                    "with 0 <= min < max <= 3.3 V".format(axis, axis))
     return []
 
 
