@@ -255,6 +255,10 @@ def main():
             "intervention_counts": manifest["intervention_counts"],
             "takeover_episode_count": manifest["takeover_episode_count"],
             "takeover_episode_splits": manifest["takeover_episode_splits"],
+            "takeover_stats_by_session": [
+                {"session_dir": item["session_dir"], **item["takeover_stats"]}
+                for item in manifest["source_sessions"]
+            ],
             "intervention_weight": args.intervention_weight,
             "intervention_weight_seconds": args.intervention_weight_seconds,
             "training_exit_code": result.returncode,
