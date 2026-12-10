@@ -47,6 +47,12 @@ class PolicyCommandGate:
         self.neutral = (float(neutral[0]), float(neutral[1]))
         self.steer_window = (float(steer_window[0]), float(steer_window[1]))
         self.throttle_window = (float(throttle_window[0]), float(throttle_window[1]))
+        if not all(math.isfinite(value) for value in self.neutral):
+            raise ValueError('neutral voltages must be finite')
+        if not (self.steer_window[0] <= self.neutral[0] <= self.steer_window[1]):
+            raise ValueError('steering neutral must lie inside the calibrated steering window')
+        if not (self.throttle_window[0] <= self.neutral[1] <= self.throttle_window[1]):
+            raise ValueError('throttle neutral must lie inside the calibrated throttle window')
         self.max_action_age_s = float(max_action_age_s)
         self.max_telemetry_age_s = float(max_telemetry_age_s)
         self.max_steer_step_v = float(max_steer_step_v)
