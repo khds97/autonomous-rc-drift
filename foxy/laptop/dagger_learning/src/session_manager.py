@@ -271,7 +271,7 @@ def main():
 
     print('Session {}: {}'.format(session_id, metadata['status']), flush=True)
     print('Saved to {}'.format(session_dir), flush=True)
-    return 0 if metadata['status'] == 'completed' else 1
+    return 0 if metadata['status'] in ('completed', 'completed_no_labels') else 1
 
 
 if __name__ == '__main__':
