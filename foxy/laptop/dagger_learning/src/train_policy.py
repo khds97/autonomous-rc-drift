@@ -156,6 +156,32 @@ def combined_loss(demo_loss, intervention_loss, demo_count, intervention_count):
     return sum(loss * count for loss, count in values) / sum(count for _, count in values)
 
 
+def checkpoint_payload(model, args, normalization, manifest):
+    """Everything a checkpoint stores except the selection results."""
+    return {
+        "model_state_dict": model.state_dict(),
+        "model_config": {"use_tire_pwm": not args.exclude_tire_pwm,
+                         "architecture_version": ARCHITECTURE_VERSION},
+        "normalization": normalization,
+        "image_size": [160, 120],
+        "input_schema": {
+            "fixed_image": [1, 120, 160],
+            "rotating_image": [1, 120, 160],
+            "imu": 6, "vehicle": 7,
+        },
+        "output_schema": ["steer_voltage", "throttle_voltage"],
+        "training_config": {
+            "intervention_weight": args.intervention_weight,
+            "intervention_weight_seconds": args.intervention_weight_seconds,
+            "retrained_from_scratch": True,
+            "final_fit_on_all_data": bool(args.train_on_all),
+        },
+        "source_sessions": [
+            item["session_dir"] for item in manifest.get("source_sessions", [])
+        ],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split-manifest", required=True)
@@ -171,7 +197,19 @@ def main():
                         help="relative training loss weight for early takeover samples (>=1.0)")
     parser.add_argument("--intervention-weight-seconds", type=float, default=3.0,
                         help="apply the extra weight only during the first N seconds after takeover")
+    parser.add_argument("--demo-regression-tolerance", type=float, default=1.5,
+                        help="a checkpoint is eligible only if its demonstration validation loss is "
+                             "within this factor of the best seen so far (>=1.0, 'inf' disables)")
+    parser.add_argument("--train-on-all", action="store_true",
+                        help="final fit: train on train+validation+test for exactly --fixed-epochs "
+                             "epochs, with no model selection and no held-out metrics")
+    parser.add_argument("--fixed-epochs", type=int, default=0,
+                        help="epoch count for --train-on-all (use the best epoch of the selection run)")
     args = parser.parse_args()
+    if args.demo_regression_tolerance < 1.0:
+        parser.error("--demo-regression-tolerance must be >= 1.0")
+    if args.train_on_all and args.fixed_epochs <= 0:
+        parser.error("--train-on-all needs --fixed-epochs > 0")
     if (args.epochs <= 0 or args.batch_size <= 0 or args.patience <= 0
             or args.learning_rate <= 0 or args.intervention_weight < 1.0
             or args.intervention_weight_seconds < 0):
@@ -185,6 +223,8 @@ def main():
         manifest = load_manifest(manifest_path)
         splits = manifest["splits"]
         train_entries = splits["train"]
+        if args.train_on_all:
+            train_entries = splits["train"] + splits["validation"] + splits["test"]
         normalization = compute_normalization(train_entries)
         train_data = make_split(train_entries, cache)
         validation_demo_entries = grouped_entries(splits["validation"], "demonstration")
@@ -213,11 +253,18 @@ def main():
         best_epoch = 0
         stale_epochs = 0
         checkpoint_path = os.path.join(output_dir, "best_policy.pt")
+        best_demo_loss = float("inf")
 
-        for epoch in range(1, args.epochs + 1):
+        total_epochs = args.fixed_epochs if args.train_on_all else args.epochs
+        for epoch in range(1, total_epochs + 1):
             train_loss = run_epoch(
                 model, train_loader, optimizer, device, normalization, True,
                 args.intervention_weight, args.intervention_weight_seconds)
+            if args.train_on_all:
+                history.append({"epoch": epoch, "train_mse_normalized": train_loss})
+                print("epoch {:03d}/{:03d} train={:.6f} (final fit on all data)".format(
+                    epoch, total_epochs, train_loss), flush=True)
+                continue
             demo_val_loss = run_epoch(
                 model, validation_demo_loader, optimizer, device, normalization, False)
             intervention_val_loss = run_epoch(
@@ -232,6 +279,12 @@ def main():
                                 else "demonstration_val_loss")
             selection_loss = (intervention_val_loss if intervention_val_loss is not None
                               else demo_val_loss)
+            # Do not let takeover fitting silently erase the original demonstrations:
+            # an epoch whose demonstration loss regressed too far is not eligible.
+            eligible = True
+            if demo_val_loss is not None:
+                best_demo_loss = min(best_demo_loss, demo_val_loss)
+                eligible = demo_val_loss <= args.demo_regression_tolerance * best_demo_loss
             record = {
                 "epoch": epoch,
                 "train_mse_normalized": train_loss,
@@ -240,6 +293,7 @@ def main():
                 "combined_val_loss": validation_loss,
                 "selection_metric": selection_metric,
                 "selection_loss": selection_loss,
+                "eligible": eligible,
             }
             history.append(record)
             print("epoch {:03d}/{:03d} train={:.6f} demo_val={} intervention_val={} combined_val={:.6f}".format(
@@ -247,23 +301,13 @@ def main():
                 "n/a" if demo_val_loss is None else "{:.6f}".format(demo_val_loss),
                 "n/a" if intervention_val_loss is None else "{:.6f}".format(intervention_val_loss),
                 validation_loss), flush=True)
-            if selection_loss < best_loss:
+            if eligible and selection_loss < best_loss:
                 best_loss = selection_loss
                 best_metric = selection_metric
                 best_epoch = epoch
                 stale_epochs = 0
-                torch.save({
-                    "model_state_dict": model.state_dict(),
-                    "model_config": {"use_tire_pwm": not args.exclude_tire_pwm,
-                                     "architecture_version": ARCHITECTURE_VERSION},
-                    "normalization": normalization,
-                    "image_size": [160, 120],
-                    "input_schema": {
-                        "fixed_image": [1, 120, 160],
-                        "rotating_image": [1, 120, 160],
-                        "imu": 6, "vehicle": 7,
-                    },
-                    "output_schema": ["steer_voltage", "throttle_voltage"],
+                payload = checkpoint_payload(model, args, normalization, manifest)
+                payload.update({
                     "best_epoch": best_epoch,
                     "validation_mse_normalized": validation_loss,
                     "checkpoint_selection_metric": best_metric,
@@ -272,20 +316,36 @@ def main():
                         "demonstration": demo_val_loss,
                         "intervention": intervention_val_loss,
                     },
-                    "training_config": {
-                        "intervention_weight": args.intervention_weight,
-                        "intervention_weight_seconds": args.intervention_weight_seconds,
-                        "retrained_from_scratch": True,
-                    },
-                    "source_sessions": [
-                        item["session_dir"] for item in manifest.get("source_sessions", [])
-                    ],
-                }, checkpoint_path)
+                })
+                torch.save(payload, checkpoint_path)
             else:
                 stale_epochs += 1
                 if stale_epochs >= args.patience:
                     print("early stopping at epoch {}".format(epoch), flush=True)
                     break
+
+        if args.train_on_all:
+            payload = checkpoint_payload(model, args, normalization, manifest)
+            payload.update({
+                "best_epoch": total_epochs,
+                "validation_mse_normalized": None,
+                "checkpoint_selection_metric": "fixed_epochs_final_fit",
+                "checkpoint_selection_loss": None,
+                "validation_components": None,
+            })
+            torch.save(payload, checkpoint_path)
+            with open(os.path.join(output_dir, "training_history.json"), "w") as stream:
+                json.dump({"history": history, "epochs": total_epochs,
+                           "final_fit_on_all_data": True,
+                           "note": "no held-out data; metrics come from the selection run",
+                           "intervention_weight": args.intervention_weight,
+                           "intervention_weight_seconds": args.intervention_weight_seconds,
+                           "device": str(device)}, stream, indent=2)
+                stream.write("\n")
+            print(json.dumps({"status": "trained", "checkpoint": checkpoint_path,
+                              "final_fit_on_all_data": True, "epochs": total_epochs,
+                              "device": str(device)}, indent=2))
+            return 0
 
         # Evaluate the selected checkpoint exactly once on the held-out test episodes.
         checkpoint = torch.load(checkpoint_path, map_location=device)

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Build an episode-disjoint HG-DAgger split and retrain on aggregated expert data."""
 import argparse
+import bisect
 import csv
+import hashlib
 import json
 import os
-import random
 import subprocess
 import sys
 import tempfile
@@ -72,26 +73,69 @@ def read_labeled_session(session_dir):
     }
 
 
+def episode_position(group, seed):
+    """Stable position in [0, 1) for one episode.
+
+    It depends only on the seed, the session folder name and the episode id, so an
+    episode keeps its split when later rounds add more episodes.
+    """
+    name = "{}:{}:{}".format(
+        seed, os.path.basename(group["session_dir"].rstrip("/")), group["intervention_id"])
+    return int(hashlib.sha256(name.encode("utf-8")).hexdigest()[:16], 16) / float(1 << 64)
+
+
 def split_episode_groups(groups, seed):
-    """Assign complete (session, intervention_id) episodes to disjoint splits."""
+    """Assign complete (session, intervention_id) episodes to disjoint splits.
+
+    With fewer than 3 episodes there is nothing to hold out, so every episode is
+    used for training and the caller reports that no takeover holdout exists.
+    """
     if len(groups) < 3:
-        raise ValueError(
-            "Need at least 3 distinct takeover episodes to create episode-disjoint "
-            "train/validation/test sets; found {}. Collect at least 3 human takeovers "
-            "across the non-seed sessions.".format(len(groups)))
-    shuffled = list(groups)
-    random.Random(seed).shuffle(shuffled)
-    n = len(shuffled)
-    train_n = max(1, int(n * 0.70))
-    validation_n = max(1, int(n * 0.15))
-    if train_n + validation_n >= n:
-        train_n = n - 2
-        validation_n = 1
-    return {
-        "train": shuffled[:train_n],
-        "validation": shuffled[train_n:train_n + validation_n],
-        "test": shuffled[train_n + validation_n:],
-    }
+        return {"train": list(groups), "validation": [], "test": []}
+    ordered = sorted(groups, key=lambda group: episode_position(group, seed))
+    result = {"train": [], "validation": [], "test": []}
+    for group in ordered:
+        position = episode_position(group, seed)
+        name = "train" if position < 0.70 else "validation" if position < 0.85 else "test"
+        result[name].append(group)
+    # Every split needs at least one episode. Borrow from a split that has spare
+    # episodes, taking the one closest to the boundary of the empty split.
+    for empty, donors in (("validation", ("train", "test")), ("test", ("train", "validation"))):
+        if result[empty]:
+            continue
+        for donor in donors:
+            if len(result[donor]) > 1:
+                result[empty].append(result[donor].pop())
+                break
+    return result
+
+
+def apply_embargo(entries, heldout_entries, gap):
+    """Drop training samples within `gap` samples of a held-out episode in the same session."""
+    heldout = {}
+    for item in heldout_entries:
+        heldout.setdefault(item["session_dir"], []).extend(
+            int(value) for value in item["sample_indices"])
+    for values in heldout.values():
+        values.sort()
+    kept_entries, dropped = [], 0
+    for entry in entries:
+        values = heldout.get(entry["session_dir"])
+        if not values:
+            kept_entries.append(entry)
+            continue
+        kept = []
+        for index in entry["sample_indices"]:
+            position = bisect.bisect_left(values, index)
+            near = ((position < len(values) and values[position] - index <= gap) or
+                    (position > 0 and index - values[position - 1] <= gap))
+            if near:
+                dropped += 1
+            else:
+                kept.append(index)
+        if kept:
+            kept_entries.append(dict(entry, sample_indices=kept))
+    return kept_entries, dropped
 
 
 def build_hg_manifest(seed_session_dir, session_dirs, gap, seed):
@@ -134,14 +178,23 @@ def build_hg_manifest(seed_session_dir, session_dirs, gap, seed):
                 "label_group": "intervention",
             })
 
-    episode_splits = split_episode_groups(episodes, seed) if episodes else {
-        "train": [], "validation": [], "test": []}
+    episode_splits = split_episode_groups(episodes, seed)
+    warnings = []
+    if episodes and not episode_splits["validation"]:
+        warnings.append(
+            "Only {} takeover episode(s) found; all are used for training and there is "
+            "no held-out takeover validation or test. Checkpoint selection uses the "
+            "seed demonstration validation only. Collect at least 3 takeover episodes "
+            "for a takeover holdout.".format(len(episodes)))
+    train_episode_entries, embargo_dropped = apply_embargo(
+        demo_train_entries + episode_splits["train"],
+        episode_splits["validation"] + episode_splits["test"], gap)
     splits = {
         "train": [{
             "session_dir": seed_session["session_dir"],
             "sample_indices": seed_splits["train"],
             "label_group": "demonstration",
-        }] + demo_train_entries + episode_splits["train"],
+        }] + train_episode_entries,
         "validation": [{
             "session_dir": seed_session["session_dir"],
             "sample_indices": seed_splits["validation"],
@@ -179,6 +232,9 @@ def build_hg_manifest(seed_session_dir, session_dirs, gap, seed):
         } for item in [seed_session] + sessions],
         "skipped_no_label_sessions": skipped_no_labels,
         "takeover_episode_count": len(episodes),
+        "takeover_holdout": bool(episode_splits["validation"]),
+        "embargo_dropped_train_samples": embargo_dropped,
+        "warnings": warnings,
         "takeover_episode_splits": {
             name: [{"session_dir": item["session_dir"],
                     "intervention_id": item["intervention_id"],
@@ -208,6 +264,12 @@ def main():
     parser.add_argument("--intervention-weight", type=float, default=1.0)
     parser.add_argument("--intervention-weight-seconds", type=float, default=3.0,
                         help="apply intervention loss weight only during the first N seconds after takeover")
+    parser.add_argument("--demo-regression-tolerance", type=float, default=1.5,
+                        help="reject checkpoints whose demonstration validation loss is more than "
+                             "this factor above the best seen (>=1.0)")
+    parser.add_argument("--final-retrain", action="store_true",
+                        help="after model selection, refit on all splits for the best epoch count "
+                             "and write model_final/best_policy.pt")
     parser.add_argument("--exclude-tire-pwm", action="store_true")
     args = parser.parse_args()
 
@@ -234,15 +296,40 @@ def main():
             "--patience", str(args.patience), "--seed", str(args.seed),
             "--intervention-weight", str(args.intervention_weight),
             "--intervention-weight-seconds", str(args.intervention_weight_seconds),
+            "--demo-regression-tolerance", str(args.demo_regression_tolerance),
         ]
         if args.exclude_tire_pwm:
             command.append("--exclude-tire-pwm")
         for path in manifest["skipped_no_label_sessions"]:
             print("WARNING: skipping session with no valid expert labels: {}".format(path),
                   file=sys.stderr, flush=True)
+        for message in manifest["warnings"]:
+            print("WARNING: {}".format(message), file=sys.stderr, flush=True)
         print("Split counts: {}".format(manifest["counts"]), flush=True)
         print("Takeover samples by split: {}".format(manifest["intervention_counts"]), flush=True)
         result = subprocess.run(command, check=False)
+        final_checkpoint = None
+        if result.returncode == 0 and args.final_retrain:
+            with open(os.path.join(model_dir, "training_history.json"), "r") as stream:
+                best_epoch = int(json.load(stream)["best_epoch"])
+            final_dir = os.path.join(output_dir, "model_final")
+            final_command = [
+                sys.executable, train_script, "--split-manifest", manifest_path,
+                "--output-dir", final_dir, "--train-on-all",
+                "--fixed-epochs", str(best_epoch),
+                "--batch-size", str(args.batch_size), "--learning-rate", str(args.learning_rate),
+                "--seed", str(args.seed),
+                "--intervention-weight", str(args.intervention_weight),
+                "--intervention-weight-seconds", str(args.intervention_weight_seconds),
+            ]
+            if args.exclude_tire_pwm:
+                final_command.append("--exclude-tire-pwm")
+            print("Final fit on all data for {} epochs".format(best_epoch), flush=True)
+            final_result = subprocess.run(final_command, check=False)
+            if final_result.returncode == 0:
+                final_checkpoint = os.path.join(final_dir, "best_policy.pt")
+            else:
+                result = final_result
         summary = {
             "status": "completed" if result.returncode == 0 else "failed",
             "method": "human_gated_dagger",
@@ -251,6 +338,10 @@ def main():
             "skipped_no_label_sessions": manifest["skipped_no_label_sessions"],
             "split_manifest": manifest_path,
             "checkpoint": os.path.join(model_dir, "best_policy.pt"),
+            "final_checkpoint": final_checkpoint,
+            "takeover_holdout": manifest["takeover_holdout"],
+            "embargo_dropped_train_samples": manifest["embargo_dropped_train_samples"],
+            "warnings": manifest["warnings"],
             "counts": manifest["counts"],
             "intervention_counts": manifest["intervention_counts"],
             "takeover_episode_count": manifest["takeover_episode_count"],
