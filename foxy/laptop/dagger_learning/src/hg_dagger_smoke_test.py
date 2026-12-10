@@ -95,6 +95,16 @@ def main():
         else:
             raise RuntimeError("Fewer than three takeover episodes should be rejected")
 
+        short_seed = os.path.join(temporary, "short_seed")
+        write_session(short_seed, 240)
+        try:
+            build_hg_manifest(short_seed, rounds, gap=30, seed=42)
+        except ValueError as exc:
+            if "have 240" not in str(exc) or "need at least 404" not in str(exc):
+                raise
+        else:
+            raise RuntimeError("A 240-row seed must fail clearly when gap=30")
+
     print(json.dumps({
         "status": "PASS",
         "checks": {name: list(value) for name, value in checks.items()},
