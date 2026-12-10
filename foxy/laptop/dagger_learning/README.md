@@ -186,12 +186,15 @@ ros2 run dagger_learning dagger_iteration.py \
 ```
 
 The output contains `split.json`, `model/best_policy.pt`,
-`model/training_history.json`, and `iteration.json`. The split manifest
-keeps sessions separate when there are at least three sessions; with one or
-two sessions it uses chronological splits with an embargo gap. Every training
-sample must have a valid operator label. Older sessions without
-`expert_label_valid` remain supported through the legacy `mode_flag == 0`
-filter.
+`model/training_history.json`, and `iteration.json`. The first supplied
+session is the original BC seed: it is split chronologically into train,
+validation and test with an embargo gap. Every later session is included
+completely in the training split, so takeover data is not accidentally assigned
+only to validation or test. Validation and test remain fixed on the seed
+session; evaluate separately on a new held-out session before claiming
+generalization to intervention states. Every training sample must have a valid
+operator label. Older sessions without `expert_label_valid` remain supported
+through the legacy `mode_flag == 0` filter.
 
 By default, takeover and original demonstration samples have equal loss
 weight. Set `--intervention-weight 1.5` to give takeover samples 1.5 times
