@@ -112,6 +112,9 @@ Training writes `best_policy.pt`, `normalization.json`, and
 `training_history.json`. The model predicts
 `[steer_voltage, throttle_voltage]` in volts.
 
+A checkpoint stores the model architecture version. A checkpoint trained with
+an older layout is rejected with a message asking for a new training run.
+
 PyTorch is not installed by the ROS dependencies; install it with pip on the
 laptop. The image encoder keeps a coarse 3x4 spatial grid of its last feature
 map, so the model can tell where things are in the frame.
@@ -159,7 +162,9 @@ ros2 run dagger_learning policy_checkpoint_smoke_test.py \
 ```
 
 This verifies checkpoint loading, image decoding, normalization, and one
-complete prediction using a real recorded sample.
+complete prediction using a real recorded sample. The test fails (status
+`FAIL`, exit code 1) if the prediction is outside the DAC range of 0-3.3 V.
+`within_training_range` is informational.
 
 ## 7. Live policy input and inference
 
@@ -180,14 +185,23 @@ subscriptions to the raw sensor topics.
 | --- | --- | --- |
 | `/dagger/policy_input` | `driftmodel_msg/msg/PolicyInput` | 160x120 grayscale images + IMU(6) + vehicle(7) |
 | `/dagger/policy_action` | `std_msgs/Float32MultiArray` | `[steer_voltage, throttle_voltage]` |
-| `/dagger/policy_status` | `std_msgs/String` | `ok` or inference error |
+| `/dagger/policy_status` | `std_msgs/String` | `ok`, `ok_outside_training_range`, `out_of_range: ...` or an inference error |
 
 Synchronization tolerances are rotating camera 50 ms, IMU 10 ms, and vehicle
-sensors 20 ms, with up to 50 ms waiting for samples arriving after the fixed
-frame. Frames without all required inputs or with invalid JPEG data are
-dropped. These receive-time tolerances are not a claim of sensor-header-time
+sensors 20 ms. A fixed-camera frame is released as soon as the nearest sample
+of every stream is known, which is the same choice `dataset_builder.py` makes
+offline. The nearest sample is known once a sample at or after the frame has
+arrived, or once the stream's tolerance has passed. The wait is therefore
+bounded by the next sample of each stream (about one camera period at most)
+and never exceeds 50 ms. Frames without all required inputs or with invalid
+JPEG data are dropped. These receive-time tolerances are not a claim of sensor-header-time
 synchronization; end-to-end timing and sustained output rate still require
 measurement on the laptop.
+
+A prediction outside the DAC range (0-3.3 V) cannot be output. In that case the
+node reports `out_of_range` on the status topic and does not publish the
+action. `ok_outside_training_range` means the value is more than 10% beyond
+the label range seen in training, so the model is extrapolating.
 
 **Safety boundary:** this node only publishes predictions. It does not open
 the STM32 serial port, transmit commands, switch control modes, or actuate the

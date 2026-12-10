@@ -124,33 +124,48 @@ git sparse-checkout init --cone
 git sparse-checkout set foxy/laptop
 ```
 
-Create the ROS 2 workspace and link the laptop packages:
+Create the ROS 2 workspace and link the laptop packages. The data collection and
+learning pipeline needs `driftmodel_msg`, `dagger_data_collection`, `rc_interface`
+and `dagger_learning`. `driftmodel` is only the legacy Noetic-style loop (see
+"Running the learning code"); link it only if you still want that.
 
 ```bash
 mkdir -p ~/foxy_ws/src
 
-ln -s ~/autonomous-rc-drift/foxy/laptop/driftmodel_msg \
-  ~/foxy_ws/src/driftmodel_msg
-ln -s ~/autonomous-rc-drift/foxy/laptop/driftmodel \
-  ~/foxy_ws/src/driftmodel
+for package in driftmodel_msg dagger_data_collection rc_interface dagger_learning; do
+  ln -s ~/autonomous-rc-drift/foxy/laptop/$package ~/foxy_ws/src/$package
+done
+
+# Optional, legacy loop only:
+# ln -s ~/autonomous-rc-drift/foxy/laptop/driftmodel ~/foxy_ws/src/driftmodel
 ```
 
-Install the Python dependencies and build:
+Install the dependencies and build. PyTorch is not covered by rosdep. The training
+and inference code was tested with PyTorch 2.15 (CPU) on a newer Python than
+Ubuntu 20.04's 3.8, so report any install or `torch.load` problem on Python 3.8.
 
 ```bash
-pip3 install torch scikit-learn joblib pynput pyserial numpy
-
 cd ~/foxy_ws
+rosdep install --from-paths src --ignore-src -r -y
+pip3 install torch
+
 colcon build
 source install/setup.bash
 ```
 
-Launch the laptop node:
+Check that the new message was built, then record a session (start the Raspberry Pi
+sensor publishers first and power the STM32 board):
 
 ```bash
-ros2 launch driftmodel driftmodel.launch.py \
-  serial_port:=/dev/ACMSTM32 use_rviz:=true
+ros2 interface show driftmodel_msg/msg/PolicyInput
+
+ros2 launch dagger_learning dagger.launch.py mode:=record \
+  output_dir:=~/dagger_data serial_port:=/dev/ACMSTM32
 ```
+
+Press Ctrl+C to stop; the session manager then builds the dataset. Splitting,
+training, evaluation and live inference are described in the
+[`dagger_learning` README](laptop/dagger_learning/README.md).
 
 ### Raspberry Pi 4
 
@@ -218,11 +233,19 @@ The `foxy/controller/` directory contains STM32CubeIDE firmware, not a ROS 2 pac
 
 ## Running the learning code
 
-DAgger is started by the `pose_flag` node (it runs `dagger.py`) or directly with `ros2 run driftmodel dagger.py`.
+Use the `dagger_learning` package: record sessions, split them, train, evaluate, and run
+live inference as described in its [README](laptop/dagger_learning/README.md). Today this is
+behavior cloning on operator-driven rows; only takeover data from laptop-driven runs reaches
+the labels, and the iterate-and-retrain DAgger loop is not automated yet. Nothing is sent to
+the STM32 yet.
 
-Offline training: `ros2 run driftmodel train_agent.py <model_path> --data_dir <dir>`.
+### Legacy loop (`driftmodel`)
 
+The earlier Noetic-style loop is kept for reference and is not part of the current pipeline.
+DAgger is started by the `pose_flag` node (it runs `dagger.py`) or directly with
+`ros2 run driftmodel dagger.py`. Offline training: `ros2 run driftmodel train_agent.py <model_path> --data_dir <dir>`.
 Data and models go to `~/driftmodel/data` and `~/driftmodel/dagger_models` by default.
+The legacy laptop node is started with `ros2 launch driftmodel driftmodel.launch.py serial_port:=/dev/ACMSTM32 use_rviz:=true`.
 
 Sensor node parameters: `publish_rate_hz` (60), `speed_window_s` (0.1), `motor_counts_per_rev` (6), `magnets_per_wheel` (8), `rpm_timeout_s` (0.5).
 
