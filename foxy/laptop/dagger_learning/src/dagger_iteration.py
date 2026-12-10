@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""Aggregate expert-labeled sessions and retrain one HG-DAgger policy iteration.
-
-Pass the original behavior-cloning demonstration session(s) together with every
-completed human-takeover session. The script creates one leakage-aware split
-manifest and retrains from scratch on the aggregated expert labels.
-"""
+"""Build an episode-disjoint HG-DAgger split and retrain on aggregated expert data."""
 import argparse
+import csv
 import json
 import os
+import random
 import subprocess
 import sys
 import tempfile
 
-from dataset_split import chronological_split, read_session
+from dataset_split import chronological_split, minimum_chronological_samples
 
 
 def atomic_json(path, value):
@@ -33,146 +30,224 @@ def atomic_json(path, value):
         raise
 
 
-def build_hg_manifest(session_dirs, gap, seed):
-    """Hold out validation/test from the original BC seed; train on every later round."""
-    sessions = [read_session(path) for path in session_dirs]
-    seed_session = sessions[0]
+def read_labeled_session(session_dir):
+    session_dir = os.path.abspath(os.path.expanduser(session_dir))
+    path = os.path.join(session_dir, "dataset", "samples.csv")
+    with open(path, "r", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    if not rows:
+        return {"session_dir": session_dir, "all_rows": 0, "indices": [],
+                "demo": [], "episodes": {}, "label_rule": "empty"}
+    has_valid = "expert_label_valid" in rows[0]
+    indices, demo, episodes = [], [], {}
+    for row in rows:
+        valid = int(row["expert_label_valid"]) == 1 if has_valid else int(row["mode_flag"]) == 0
+        if not valid:
+            continue
+        index = int(row["sample_index"])
+        intervention_id = int(row.get("intervention_id", 0))
+        indices.append(index)
+        if intervention_id > 0:
+            episodes.setdefault(intervention_id, []).append(index)
+        else:
+            demo.append(index)
+    return {
+        "session_dir": session_dir, "all_rows": len(rows), "indices": indices,
+        "demo": demo, "episodes": episodes,
+        "label_rule": "expert_label_valid == 1" if has_valid else "legacy mode_flag == 0",
+    }
+
+
+def split_episode_groups(groups, seed):
+    """Assign complete (session, intervention_id) episodes to disjoint splits."""
+    if len(groups) < 3:
+        raise ValueError(
+            "Need at least 3 distinct takeover episodes to create episode-disjoint "
+            "train/validation/test sets; found {}. Collect at least 3 human takeovers "
+            "across the non-seed sessions.".format(len(groups)))
+    shuffled = list(groups)
+    random.Random(seed).shuffle(shuffled)
+    n = len(shuffled)
+    train_n = max(1, int(n * 0.70))
+    validation_n = max(1, int(n * 0.15))
+    if train_n + validation_n >= n:
+        train_n = n - 2
+        validation_n = 1
+    return {
+        "train": shuffled[:train_n],
+        "validation": shuffled[train_n:train_n + validation_n],
+        "test": shuffled[train_n + validation_n:],
+    }
+
+
+def build_hg_manifest(seed_session_dir, session_dirs, gap, seed):
+    seed_session = read_labeled_session(seed_session_dir)
+    if not seed_session["indices"]:
+        raise ValueError("The explicit --seed-session has no valid expert labels.")
+    if seed_session["episodes"]:
+        raise ValueError(
+            "The --seed-session contains intervention_id > 0 samples. "
+            "Choose the original BC demonstration session as the seed.")
+
+    required = minimum_chronological_samples(gap)
+    if len(seed_session["indices"]) < required:
+        raise ValueError(
+            "Seed session has {} eligible samples; chronological 70/15/15 split "
+            "with gap={} requires at least {} eligible samples. Collect more "
+            "demonstration data or reduce --gap.".format(
+                len(seed_session["indices"]), gap, required))
     seed_splits = chronological_split(seed_session["indices"], gap)
 
-    train_entries = [{
-        "session_dir": seed_session["session_dir"],
-        "sample_indices": seed_splits["train"],
-    }]
-    # Every subsequent round is intervention/aggregation data and is included
-    # completely in training. It is never silently assigned to validation/test.
-    for session in sessions[1:]:
-        train_entries.append({
-            "session_dir": session["session_dir"],
-            "sample_indices": session["indices"],
-        })
+    sessions = [read_labeled_session(path) for path in session_dirs]
+    skipped_no_labels = [item["session_dir"] for item in sessions if not item["indices"]]
+    sessions = [item for item in sessions if item["indices"]]
+    episodes = []
+    demo_train_entries = []
+    for session in sessions:
+        if session["demo"]:
+            # Non-takeover operator samples from later sessions remain useful
+            # expert demonstrations, but never enter validation or test.
+            demo_train_entries.append({
+                "session_dir": session["session_dir"],
+                "sample_indices": session["demo"],
+                "label_group": "demonstration",
+            })
+        for intervention_id, indices in sorted(session["episodes"].items()):
+            episodes.append({
+                "session_dir": session["session_dir"],
+                "intervention_id": intervention_id,
+                "sample_indices": indices,
+                "label_group": "intervention",
+            })
 
-    validation_entries = [{
-        "session_dir": seed_session["session_dir"],
-        "sample_indices": seed_splits["validation"],
-    }]
-    test_entries = [{
-        "session_dir": seed_session["session_dir"],
-        "sample_indices": seed_splits["test"],
-    }]
+    episode_splits = split_episode_groups(episodes, seed) if episodes else {
+        "train": [], "validation": [], "test": []}
     splits = {
-        "train": train_entries,
-        "validation": validation_entries,
-        "test": test_entries,
+        "train": [{
+            "session_dir": seed_session["session_dir"],
+            "sample_indices": seed_splits["train"],
+            "label_group": "demonstration",
+        }] + demo_train_entries + episode_splits["train"],
+        "validation": [{
+            "session_dir": seed_session["session_dir"],
+            "sample_indices": seed_splits["validation"],
+            "label_group": "demonstration",
+        }] + episode_splits["validation"],
+        "test": [{
+            "session_dir": seed_session["session_dir"],
+            "sample_indices": seed_splits["test"],
+            "label_group": "demonstration",
+        }] + episode_splits["test"],
     }
-    counts = {
-        name: sum(len(item["sample_indices"]) for item in entries)
-        for name, entries in splits.items()
+    counts = {name: sum(len(item["sample_indices"]) for item in entries)
+              for name, entries in splits.items()}
+    intervention_counts = {
+        name: sum(len(item["sample_indices"]) for item in splits[name]
+                  if item["label_group"] == "intervention")
+        for name in ("train", "validation", "test")
     }
     return {
-        "format_version": 1,
-        "strategy": "seed_holdout_plus_all_later_sessions_train",
+        "format_version": 2,
+        "strategy": "seed_chronological_plus_episode_disjoint_takeovers",
         "seed": seed,
         "embargo_samples": gap,
         "label_filter": "expert_label_valid == 1; legacy sessions fall back to mode_flag == 0",
         "seed_session": seed_session["session_dir"],
-        "source_sessions": [
-            {
-                "session_dir": item["session_dir"],
-                "rows": item["all_rows"],
-                "eligible_expert_samples": len(item["indices"]),
-                "operator_demonstration_samples": item["operator_demonstration_samples"],
-                "intervention_samples": item["intervention_samples"],
-                "label_rule": item["label_rule"],
-            }
-            for item in sessions
-        ],
+        "source_sessions": [{
+            "session_dir": item["session_dir"],
+            "rows": item["all_rows"],
+            "eligible_expert_samples": len(item["indices"]),
+            "operator_demonstration_samples": len(item["demo"]),
+            "intervention_samples": sum(len(v) for v in item["episodes"].values()),
+            "takeover_episodes": len(item["episodes"]),
+            "label_rule": item["label_rule"],
+        } for item in [seed_session] + sessions],
+        "skipped_no_label_sessions": skipped_no_labels,
+        "takeover_episode_count": len(episodes),
+        "takeover_episode_splits": {
+            name: [{"session_dir": item["session_dir"],
+                    "intervention_id": item["intervention_id"],
+                    "samples": len(item["sample_indices"])}
+                   for item in episode_splits[name]]
+            for name in ("train", "validation", "test")
+        },
         "counts": counts,
+        "intervention_counts": intervention_counts,
         "splits": splits,
     }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--session-dir", action="append", required=True,
-        help="completed session directory; repeat for the original BC session and each new round")
-    parser.add_argument("--output-dir", required=True,
-                        help="new iteration directory for manifest, checkpoint and reports")
-    parser.add_argument("--gap", type=int, default=30,
-                        help="chronological embargo samples on each side of split boundaries")
+    parser.add_argument("--seed-session", required=True,
+                        help="original BC demonstration session; never inferred from argument order")
+    parser.add_argument("--session-dir", action="append", default=[],
+                        help="additional completed session; repeat for each HG-DAgger round")
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--gap", type=int, default=30)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--patience", type=int, default=12)
-    parser.add_argument(
-        "--intervention-weight", type=float, default=1.0,
-        help="relative loss weight for takeover-episode samples (>=1.0; default: 1.0)")
+    parser.add_argument("--intervention-weight", type=float, default=1.0)
+    parser.add_argument("--intervention-weight-seconds", type=float, default=3.0,
+                        help="apply intervention loss weight only during the first N seconds after takeover")
     parser.add_argument("--exclude-tire-pwm", action="store_true")
     args = parser.parse_args()
 
-    if args.gap < 0:
-        parser.error("--gap must be non-negative")
-    if args.intervention_weight < 1.0:
-        parser.error("--intervention-weight must be >= 1.0")
-
-    session_dirs = [
-        os.path.abspath(os.path.expanduser(path)) for path in args.session_dir
-    ]
-    if len(set(session_dirs)) != len(session_dirs):
-        parser.error("the same --session-dir was supplied more than once")
+    if args.gap < 0 or args.intervention_weight < 1.0 or args.intervention_weight_seconds < 0:
+        parser.error("--gap must be >= 0, --intervention-weight >= 1, and "
+                     "--intervention-weight-seconds >= 0")
+    seed_dir = os.path.abspath(os.path.expanduser(args.seed_session))
+    session_dirs = [os.path.abspath(os.path.expanduser(path)) for path in args.session_dir]
+    if seed_dir in session_dirs or len(set(session_dirs)) != len(session_dirs):
+        parser.error("seed and additional session paths must be unique")
 
     output_dir = os.path.abspath(os.path.expanduser(args.output_dir))
     os.makedirs(output_dir, exist_ok=True)
     manifest_path = os.path.join(output_dir, "split.json")
     model_dir = os.path.join(output_dir, "model")
-
     try:
-        manifest = build_hg_manifest(session_dirs, args.gap, args.seed)
+        manifest = build_hg_manifest(seed_dir, session_dirs, args.gap, args.seed)
         atomic_json(manifest_path, manifest)
-
-        train_script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                    "train_policy.py")
+        train_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "train_policy.py")
         command = [
-            sys.executable, train_script,
-            "--split-manifest", manifest_path,
-            "--output-dir", model_dir,
-            "--epochs", str(args.epochs),
-            "--batch-size", str(args.batch_size),
-            "--learning-rate", str(args.learning_rate),
-            "--patience", str(args.patience),
-            "--seed", str(args.seed),
+            sys.executable, train_script, "--split-manifest", manifest_path,
+            "--output-dir", model_dir, "--epochs", str(args.epochs),
+            "--batch-size", str(args.batch_size), "--learning-rate", str(args.learning_rate),
+            "--patience", str(args.patience), "--seed", str(args.seed),
             "--intervention-weight", str(args.intervention_weight),
+            "--intervention-weight-seconds", str(args.intervention_weight_seconds),
         ]
         if args.exclude_tire_pwm:
             command.append("--exclude-tire-pwm")
-
-        print("Aggregated expert samples: {}".format(manifest["counts"]), flush=True)
-        for item in manifest["source_sessions"]:
-            print(
-                "Session {}: expert={} demonstration={} intervention={}".format(
-                    item["session_dir"], item["eligible_expert_samples"],
-                    item["operator_demonstration_samples"], item["intervention_samples"]),
-                flush=True,
-            )
-        print("Training from scratch on the aggregated dataset...", flush=True)
+        for path in manifest["skipped_no_label_sessions"]:
+            print("WARNING: skipping session with no valid expert labels: {}".format(path),
+                  file=sys.stderr, flush=True)
+        print("Split counts: {}".format(manifest["counts"]), flush=True)
+        print("Takeover samples by split: {}".format(manifest["intervention_counts"]), flush=True)
         result = subprocess.run(command, check=False)
-
         summary = {
             "status": "completed" if result.returncode == 0 else "failed",
             "method": "human_gated_dagger",
-            "training_strategy": "retrain_from_scratch_on_aggregated_expert_labels",
-            "source_sessions": session_dirs,
+            "seed_session": seed_dir,
+            "source_sessions": [seed_dir] + session_dirs,
+            "skipped_no_label_sessions": manifest["skipped_no_label_sessions"],
             "split_manifest": manifest_path,
             "checkpoint": os.path.join(model_dir, "best_policy.pt"),
             "counts": manifest["counts"],
+            "intervention_counts": manifest["intervention_counts"],
+            "takeover_episode_count": manifest["takeover_episode_count"],
+            "takeover_episode_splits": manifest["takeover_episode_splits"],
             "intervention_weight": args.intervention_weight,
+            "intervention_weight_seconds": args.intervention_weight_seconds,
             "training_exit_code": result.returncode,
         }
         atomic_json(os.path.join(output_dir, "iteration.json"), summary)
         print(json.dumps(summary, indent=2), flush=True)
         return result.returncode
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
         print("HG-DAgger iteration failed: {}".format(exc), file=sys.stderr)
         return 2
 
