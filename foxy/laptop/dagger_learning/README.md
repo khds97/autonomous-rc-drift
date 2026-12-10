@@ -180,9 +180,10 @@ ros2 launch dagger_learning dagger.launch.py mode:=record \
 # Aggregate the original BC demonstration and all completed HG-DAgger sessions,
 # then retrain a fresh policy from scratch.
 ros2 run dagger_learning dagger_iteration.py \
-  --session-dir ~/dagger_data/session_BC_SEED \
+  --seed-session ~/dagger_data/session_BC_SEED \
   --session-dir ~/dagger_data/session_HG_ROUND_001 \
   --session-dir ~/dagger_data/session_HG_ROUND_002 \
+  --session-dir ~/dagger_data/session_HG_ROUND_003 \
   --output-dir ~/dagger_data/iterations/iteration_001
 ```
 
