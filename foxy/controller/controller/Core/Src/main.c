@@ -268,7 +268,7 @@ void select_mode(){
 		cmd_valid = 0;
 	}
 
-	/* A change from laptop to operator, by the PA1 switch or by the PA0 block, starts the punishment pulse. */
+	/* A PA1 transition from laptop to operator starts the takeover punishment pulse. */
 	static int previous_mode;
 	static uint32_t punishment_until;
 	if(previous_mode == 1 && mode == 0){
