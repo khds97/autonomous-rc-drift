@@ -28,6 +28,7 @@ BRIDGE_LIMITS = (
     ("throttle_max_v", "-1.0", "calibrated highest throttle voltage"),
     ("max_steer_step_v", "0.0", "largest steering change per command, 0 = no limit"),
     ("max_throttle_step_v", "0.0", "largest throttle change per command, 0 = no limit"),
+    ("max_input_age_s", "0.2", "maximum camera-frame-to-bridge age in seconds"),
 )
 
 
@@ -61,6 +62,8 @@ def check_arguments(context, *args, **kwargs):
         except ValueError:
             raise RuntimeError("{} must be a number, got '{}'".format(name, value))
     if drive == "true":
+        if bridge_values["max_input_age_s"] <= 0.0:
+            raise RuntimeError("max_input_age_s must be positive when drive:=true")
         for axis in ("steer", "throttle"):
             low = bridge_values[axis + "_min_v"]
             high = bridge_values[axis + "_max_v"]
