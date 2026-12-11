@@ -41,12 +41,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* Switch levels. PA1 has a pull-up, PA0 has a pull-down. PA2 is not used any more. */
-/* PA1 mode switch: this level means the laptop drives the car. */
+/* PA1 is the sole STM32 mode input; the physical selector switches ADC/DAC paths. */
 #define MODE_LAPTOP_LEVEL     GPIO_PIN_RESET
-/* PA0 laptop block switch: this level cuts the laptop off. An unconnected pin reads low (pull-down),
-   so a broken wire also gives the car to the operator. */
-#define BLOCK_ACTIVE_LEVEL    GPIO_PIN_RESET
 
 #define DAC_VOLT_MAX          3.3f
 #define STEER_NEUTRAL_V       1.51f   /* used until the first laptop command arrives */
@@ -76,9 +72,8 @@ const int selectPinsA[3] = {GPIO_PIN_6, GPIO_PIN_5, GPIO_PIN_4};
 const int selectPinsB[3] = {GPIO_PIN_12, GPIO_PIN_13, GPIO_PIN_14};
 uint16_t adcval[2];
 int init_flag;
-volatile int mode_flag;          /* PA1 switch: 0 = operator drives, 1 = laptop drives (also selects the mux) */
-int punishment_flag;             /* 1 for TAKEOVER_PULSE_MS after the operator took the car back from the laptop */
-volatile int laptop_blocked_flag; /* PA0 switch: 1 = laptop commands blocked; if PA1 selects laptop, output neutral */
+volatile int mode_flag;          /* PA1: 0 = operator/ADC path, 1 = laptop/DAC path */
+int punishment_flag;             /* 1 for TAKEOVER_PULSE_MS after the operator takes control back */
 float steer = STEER_NEUTRAL_V;      /* latest laptop command, written and read in the main loop only */
 float throttle = THROTTLE_NEUTRAL_V;
 int cmd_valid;                      /* 1 after the first valid command */
@@ -256,17 +251,8 @@ void select_mode(){
 	process_usb_rx();
 	uint32_t now = HAL_GetTick();
 
-	/* One snapshot, so the mux and the report cannot disagree if a switch changes in between. */
-	int blocked = laptop_blocked_flag;
-	/* Keep mode_flag as the selected physical source. If PA0 blocks laptop control
-	   while PA1 still selects the laptop DAC path, that path outputs neutral rather
-	   than silently switching to the transmitter ADC. */
+	/* PA1 reports the selected source; the external physical selector must be moved with it. */
 	int mode = mode_flag;
-	int neutral_override = blocked && (mode == 1);
-	if(neutral_override){
-		/* Discard commands received during the block; require a fresh command after unblock. */
-		cmd_valid = 0;
-	}
 
 	/* A PA1 transition from laptop to operator starts the takeover punishment pulse. */
 	static int previous_mode;
@@ -286,11 +272,11 @@ void select_mode(){
 		selectMuxPin(0);
 	}
 	else{
-		/* Laptop DAC path selected. PA0 block forces both channels to neutral.
-		   Otherwise the existing command watchdog provides the same fallback. */
+		/* Laptop DAC path selected. The watchdog forces neutral until a valid,
+		   sufficiently recent laptop command is available. */
 		float out_steer = steer;
 		float out_throttle = throttle;
-		if(neutral_override || !cmd_valid || (now - last_cmd_tick) > CMD_TIMEOUT_MS){
+		if(!cmd_valid || (now - last_cmd_tick) > CMD_TIMEOUT_MS){
 			out_steer = STEER_NEUTRAL_V;
 			out_throttle = THROTTLE_NEUTRAL_V;
 		}
@@ -367,8 +353,7 @@ int main(void)
 
   HAL_ADC_Start_DMA(&hadc1, &adcval, 2);
 
-  /* The EXTI callback only runs on edges, so read the switches once to start from their real position. */
-  laptop_blocked_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == BLOCK_ACTIVE_LEVEL) ? 1 : 0;
+  /* Read PA1 once at startup; it is the sole mode input. */
   mode_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1) == MODE_LAPTOP_LEVEL) ? 1 : 0;
 
   myMCP4725_s = MCP4725_init(&hi2c3, MCP4725A0_ADDR_A00, 3.30);
@@ -439,9 +424,6 @@ void SystemClock_Config(void)
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
 	/* The callback only stores the switch state. The main loop acts on it, so nothing waits in here. */
-	if(GPIO_Pin == GPIO_PIN_0){
-		laptop_blocked_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == BLOCK_ACTIVE_LEVEL) ? 1 : 0;
-	}
 	if(GPIO_Pin == GPIO_PIN_1){
 		mode_flag = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_1) == MODE_LAPTOP_LEVEL) ? 1 : 0;
 	}

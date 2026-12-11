@@ -162,13 +162,12 @@ mode. The initial operator demonstration has ID 0; human takeover episodes
 have IDs greater than 0. `punishment_flag` remains the short STM32 takeover
 pulse and is not used as the episode boundary.
 
-The paired physical selector and PA1 switch must move together. The STM32
-reports the selected physical source in `mode_flag`. When PA0 blocks laptop
-commands while PA1 still selects the laptop DAC path, the firmware keeps that
-path selected but forces both DAC outputs to their calibrated neutral voltages.
-Commands received during the block are discarded, so unblocking requires a
-fresh laptop command before non-neutral output resumes. When PA1 selects the
-operator, the transmitter ADC path remains selected even if PA0 is active.
+The external physical selector routes either the transmitter ADC signals or
+the laptop DAC signals to the vehicle control input. Move that selector together
+with the STM32 PA1 mode switch: operator/ADC is `mode_flag=0`, and laptop/DAC is
+`mode_flag=1`. PA1 is the only STM32 mode input. The firmware's laptop-command
+watchdog still forces both DAC outputs to neutral when no valid recent command
+is available.
 Keep the original BC demonstration session and pass it together with every
 completed takeover session when retraining. The script aggregates samples by
 reference; it does not duplicate the image data.
@@ -265,8 +264,9 @@ decides when to switch control.
 `rc_interface` owns the STM32 serial port, so it also forwards the policy action
 `/dagger/policy_action` to the board. It is off unless `drive:=true` is given.
 The board still decides who drives: laptop commands are applied only while the
-PA1 switch selects the laptop and the PA0 block is not active, and the firmware
-falls back to neutral after 200 ms without a command. The bridge adds these
+PA1 switch reports laptop mode (the external physical selector must be on the
+matching DAC path), and the firmware falls back to neutral after 200 ms without
+a command. The bridge adds these
 rules on the laptop (all in `rc_interface/src/policy_command.py`):
 
 | Situation | What is sent |
