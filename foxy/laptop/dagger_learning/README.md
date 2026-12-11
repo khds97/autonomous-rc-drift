@@ -299,9 +299,9 @@ The bridge rejects an action when its source frame is more than
 `max_input_age_s` old (default 0.2 s), and independently rejects an action
 that has been sitting in the bridge longer than `max_action_age_s` (default
 0.15 s). This uses the camera/laptop system clocks, so Raspberry Pi and laptop
-clock synchronization must be active. The source-age limit is configurable on
-the `rc_interface` node; actual camera-to-command latency distribution still
-needs to be measured on the laptop. The bridge has been tested only with
+clock synchronization must be active. The source-age limit is configurable with the `max_input_age_s` launch
+argument; actual camera-to-command latency distribution still needs to be
+measured on the laptop. The bridge has been tested only with
 stand-in ROS and serial layers; it has not moved the car and has not been built
 with ROS.
 
