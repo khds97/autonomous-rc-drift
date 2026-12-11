@@ -229,7 +229,8 @@ def build_hg_manifest(seed_session_dir, session_dirs, gap, seed):
         "takeover_episode_count": len(episodes),
         "takeover_holdout": takeover_holdout,
         "embargo_dropped_train_samples": embargo_dropped,
-        "warnings": warnings,\n        "missing_takeover_splits": missing_episode_splits,
+        "warnings": warnings,
+        "missing_takeover_splits": missing_episode_splits,
         "takeover_episode_splits": {
             name: [{"session_dir": item["session_dir"],
                     "intervention_id": item["intervention_id"],
