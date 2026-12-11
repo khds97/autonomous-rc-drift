@@ -294,10 +294,16 @@ command (0 = disabled); choose them only after measuring the vehicle response.
 Sessions started with `drive:=true` have `policy_output: true` in
 `metadata.yaml`.
 
-Action age is measured from the moment the bridge receives it. The time between
-the camera frame and the action (image decoding plus PyTorch) is not included
-and has not been measured. The bridge has been tested only with stand-in ROS and
-serial layers; it has not moved the car and has not been built with ROS.
+Each policy action carries the original fixed-camera header through inference.
+The bridge rejects an action when its source frame is more than
+`max_input_age_s` old (default 0.2 s), and independently rejects an action
+that has been sitting in the bridge longer than `max_action_age_s` (default
+0.15 s). This uses the camera/laptop system clocks, so Raspberry Pi and laptop
+clock synchronization must be active. The source-age limit is configurable on
+the `rc_interface` node; actual camera-to-command latency distribution still
+needs to be measured on the laptop. The bridge has been tested only with
+stand-in ROS and serial layers; it has not moved the car and has not been built
+with ROS.
 
 Run the hardware-independent labeling test:
 
@@ -356,7 +362,7 @@ subscriptions to the raw sensor topics.
 | Topic | Type | Data |
 | --- | --- | --- |
 | `/dagger/policy_input` | `driftmodel_msg/msg/PolicyInput` | 160x120 grayscale images + IMU(6) + vehicle(7) |
-| `/dagger/policy_action` | `std_msgs/Float32MultiArray` | `[steer_voltage, throttle_voltage]` |
+| `/dagger/policy_action` | `driftmodel_msg/msg/PolicyAction` | source camera header + steering/throttle voltage |
 | `/dagger/policy_status` | `std_msgs/String` | `ok`, `ok_outside_training_range`, `out_of_range: ...` or an inference error |
 
 Synchronization tolerances are rotating camera 50 ms, IMU 10 ms, and vehicle
