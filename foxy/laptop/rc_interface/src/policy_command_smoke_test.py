@@ -35,6 +35,16 @@ def main():
     decision, steer, throttle = gate.next_command(True, 0.01, 0.02)
     expect(decision == POLICY and (steer, throttle) == (1.2, 1.9), "fresh action not sent")
 
+    # Actions from stale camera frames are rejected before they can replace
+    # a fresh command, even if the bridge received them just now.
+    gate = make_gate(max_input_age_s=0.2)
+    expect(not gate.submit([1.2, 1.9], 0.01, input_age_s=0.25),
+           "stale source frame accepted")
+    expect(gate.counters["rejected_stale_input"] == 1,
+           "stale source rejection counter wrong")
+    expect(gate.submit([1.2, 1.9], 0.02, input_age_s=0.1),
+           "fresh source frame rejected")
+
     # An old action turns into neutral, and a new one recovers.
     decision, steer, throttle = gate.next_command(True, 0.01, 0.40)
     expect(decision == NEUTRAL_STALE_ACTION and (steer, throttle) == NEUTRAL,
@@ -76,7 +86,8 @@ def main():
     # Invalid settings are refused instead of silently accepted.
     for bad_settings in (dict(throttle_window=(2.0, 1.0)), dict(steer_window=(0.0, 3.4)),
                          dict(steer_window=(-0.1, 3.3)), dict(max_action_age_s=0.0),
-                         dict(max_steer_step_v=-0.1)):
+                         dict(max_input_age_s=0.0), dict(max_steer_step_v=-0.1),
+                         dict(neutral=(0.5, 1.82), steer_window=(1.0, 2.0))):
         try:
             make_gate(**bad_settings)
         except ValueError:
