@@ -11,7 +11,7 @@ import time
 
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import Float32MultiArray
+from driftmodel_msg.msg import PolicyAction
 
 from expert_recorder import ExpertRecorder
 from policy_command import PolicyCommandGate
