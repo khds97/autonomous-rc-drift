@@ -162,9 +162,13 @@ mode. The initial operator demonstration has ID 0; human takeover episodes
 have IDs greater than 0. `punishment_flag` remains the short STM32 takeover
 pulse and is not used as the episode boundary.
 
-The paired physical selector and PA1 switch must move together. The current
-STM32 firmware already reports the effective selected source in `mode_flag`;
-PA0 laptop-block behavior also reports operator mode when it overrides PA1.
+The paired physical selector and PA1 switch must move together. The STM32
+reports the selected physical source in `mode_flag`. When PA0 blocks laptop
+commands while PA1 still selects the laptop DAC path, the firmware keeps that
+path selected but forces both DAC outputs to their calibrated neutral voltages.
+Commands received during the block are discarded, so unblocking requires a
+fresh laptop command before non-neutral output resumes. When PA1 selects the
+operator, the transmitter ADC path remains selected even if PA0 is active.
 Keep the original BC demonstration session and pass it together with every
 completed takeover session when retraining. The script aggregates samples by
 reference; it does not duplicate the image data.

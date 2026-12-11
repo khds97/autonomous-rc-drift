@@ -78,7 +78,7 @@ uint16_t adcval[2];
 int init_flag;
 volatile int mode_flag;          /* PA1 switch: 0 = operator drives, 1 = laptop drives (also selects the mux) */
 int punishment_flag;             /* 1 for TAKEOVER_PULSE_MS after the operator took the car back from the laptop */
-volatile int laptop_blocked_flag; /* PA0 switch: 1 = laptop is cut off, the operator drives whatever PA1 says */
+volatile int laptop_blocked_flag; /* PA0 switch: 1 = laptop commands blocked; if PA1 selects laptop, output neutral */
 float steer = STEER_NEUTRAL_V;      /* latest laptop command, written and read in the main loop only */
 float throttle = THROTTLE_NEUTRAL_V;
 int cmd_valid;                      /* 1 after the first valid command */
@@ -258,7 +258,15 @@ void select_mode(){
 
 	/* One snapshot, so the mux and the report cannot disagree if a switch changes in between. */
 	int blocked = laptop_blocked_flag;
-	int mode = blocked ? 0 : mode_flag;    /* the reported mode is who really drives */
+	/* Keep mode_flag as the selected physical source. If PA0 blocks laptop control
+	   while PA1 still selects the laptop DAC path, that path outputs neutral rather
+	   than silently switching to the transmitter ADC. */
+	int mode = mode_flag;
+	int neutral_override = blocked && (mode == 1);
+	if(neutral_override){
+		/* Discard commands received during the block; require a fresh command after unblock. */
+		cmd_valid = 0;
+	}
 
 	/* A change from laptop to operator, by the PA1 switch or by the PA0 block, starts the punishment pulse. */
 	static int previous_mode;
@@ -278,15 +286,16 @@ void select_mode(){
 		selectMuxPin(0);
 	}
 	else{
-		/* laptop drives: fall back to neutral if there is no command or it is too old */
+		/* Laptop DAC path selected. PA0 block forces both channels to neutral.
+		   Otherwise the existing command watchdog provides the same fallback. */
 		float out_steer = steer;
 		float out_throttle = throttle;
-		if(!cmd_valid || (now - last_cmd_tick) > CMD_TIMEOUT_MS){
+		if(neutral_override || !cmd_valid || (now - last_cmd_tick) > CMD_TIMEOUT_MS){
 			out_steer = STEER_NEUTRAL_V;
 			out_throttle = THROTTLE_NEUTRAL_V;
 		}
 
-		/* set the DACs before the mux selects them, so the car never sees a stale voltage */
+		/* Set the DACs before the mux selects them, so the car never sees a stale voltage. */
 		MCP4725_setVoltage(&myMCP4725_s, out_steer, MCP4725_FAST_MODE, MCP4725_POWER_DOWN_OFF);
 		MCP4725_setVoltage(&myMCP4725_t, out_throttle, MCP4725_FAST_MODE, MCP4725_POWER_DOWN_OFF);
 		selectMuxPin(1);
