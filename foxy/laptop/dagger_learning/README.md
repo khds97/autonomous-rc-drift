@@ -23,6 +23,13 @@ ros2 launch dagger_learning dagger.launch.py mode:=infer \
 # Record + live inference from the same C++ sensor subscriptions.
 ros2 launch dagger_learning dagger.launch.py mode:=both \
   checkpoint:=~/ros2_ws/dagger_data/models/drift_policy/best_policy.pt
+
+# Driving is fail-closed: provide all four measured/calibrated DAC bounds.
+# Do not copy guessed voltage limits; see section 5b before enabling drive.
+ros2 launch dagger_learning dagger.launch.py mode:=both drive:=true \
+  checkpoint:=~/ros2_ws/dagger_data/models/drift_policy/best_policy.pt \
+  steer_min_v:=<calibrated_min> steer_max_v:=<calibrated_max> \
+  throttle_min_v:=<calibrated_min> throttle_max_v:=<calibrated_max>
 ```
 
 For `record` and `both`, the launch starts `session_manager.py`, which
@@ -34,7 +41,8 @@ recording and policy-input preparation from the same callbacks; it does not
 subscribe to the raw topics twice.
 
 The launch stops with an error message if `mode` is not `record`, `infer` or
-`both`, or if `checkpoint` is missing for `infer` and `both`. The session manager
+`both`, if `checkpoint` is missing for `infer` and `both`, if `drive` is not
+`true` or `false`, or if `drive:=true` is combined with `mode:=record`. The session manager
 is given up to 300 s to shut down, because it has to drain the recorders and
 build the dataset after Ctrl+C.
 
@@ -52,8 +60,9 @@ lost between the Raspberry Pi and the laptop.
 
 Start the Raspberry Pi sensor publishers before launching. Power the STM32
 board for `record` and `both`. The `checkpoint` argument is required for
-`infer` and `both`. Predictions are published for observation only and are
-not sent to the STM32 actuator interface.
+`infer` and `both`. By default (`drive:=false`) predictions are published for
+observation only and nothing is written to the STM32. `drive:=true` turns on
+the guarded command bridge described in section 5b.
 
 ## 2. Dataset generation and alignment
 
@@ -82,7 +91,8 @@ ros2 run dagger_learning dataset_builder.py --session-dir ~/dagger_data/session_
 Use one or more completed session directories. With three or more sessions,
 whole sessions are assigned to separate splits. With one or two sessions,
 chronological splits use an embargo gap to reduce adjacent-frame leakage.
-Only operator-driven samples (`mode_flag == 0`) are included as expert labels.
+Only stable operator-driven samples are included as expert labels. New datasets
+use `expert_label_valid == 1`; legacy datasets fall back to `mode_flag == 0`.
 
 ```bash
 ros2 run dagger_learning dataset_split.py \
@@ -131,11 +141,177 @@ ros2 run dagger_learning tire_pwm_ablation.py \
   --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
 ```
 
-It needs at least 300 operator rows and is only meaningful on a session where
-the car actually moved. Then compare two full trainings, with and without
+It needs at least 300 stable expert-labeled operator rows and is only meaningful
+on a session where the car actually moved. Then compare two full trainings, with and without
 `--exclude-tire-pwm`, on the same split.
 
-## 5. Evaluate on the held-out test split
+## 5. HG-DAgger human takeover, dataset aggregation and retraining
+
+The STM32 reports the actual selected control source in `mode_flag`:
+`0` means the operator/RC transmitter controls the car and `1` means the
+laptop controls it. The expert recorder stores the reported mode with every
+100 Hz control sample. It does not read joystick ADC values while laptop mode
+is active; laptop-mode DAC readbacks are never treated as expert labels.
+
+The dataset builder marks a camera sample as `expert_label_valid=1` only when
+the expert telemetry immediately before and after that camera timestamp is
+operator mode. Samples around a control-source transition are excluded from
+training to avoid assigning an action from the wrong controller. It also
+assigns an `intervention_id` to each operator interval entered from laptop
+mode. The initial operator demonstration has ID 0; human takeover episodes
+have IDs greater than 0. `punishment_flag` remains the short STM32 takeover
+pulse and is not used as the episode boundary.
+
+The paired physical selector and PA1 switch must move together. The current
+STM32 firmware already reports the effective selected source in `mode_flag`;
+PA0 laptop-block behavior also reports operator mode when it overrides PA1.
+Keep the original BC demonstration session and pass it together with every
+completed takeover session when retraining. The script aggregates samples by
+reference; it does not duplicate the image data.
+
+Collecting takeover data from the policy's own mistakes needs the policy to
+drive the car. That path is the command bridge in section 5b. Without
+`drive:=true` nothing is sent to the STM32, and a `mode:=both` session records
+only what the operator and the physical switch do.
+
+```bash
+# Round of HG-DAgger collection: the policy drives while the STM32 is in laptop
+# mode, the operator takes the car back with the physical switch.
+# throttle_max_v:=1.95 is only an example of a narrow window; choose your own.
+ros2 launch dagger_learning dagger.launch.py mode:=both drive:=true \
+  checkpoint:=~/dagger_data/models/drift_policy/best_policy.pt \
+  output_dir:=~/dagger_data serial_port:=/dev/ACMSTM32 throttle_max_v:=1.95
+
+# Stop with Ctrl+C. The session manager builds dataset/samples.csv automatically.
+# mode:=record keeps recording operator-only sessions; it never drives.
+
+# Aggregate the original BC demonstration and all completed HG-DAgger sessions,
+# then retrain a fresh policy from scratch.
+ros2 run dagger_learning dagger_iteration.py \
+  --seed-session ~/dagger_data/session_BC_SEED \
+  --session-dir ~/dagger_data/session_HG_ROUND_001 \
+  --session-dir ~/dagger_data/session_HG_ROUND_002 \
+  --session-dir ~/dagger_data/session_HG_ROUND_003 \
+  --output-dir ~/dagger_data/iterations/iteration_001 \
+  --final-retrain
+```
+
+The output contains `split.json`, `model/best_policy.pt`,
+`model/training_history.json`, `model/test_metrics.json`, and
+`iteration.json`. The original BC session is explicitly selected with
+`--seed-session` and split chronologically into train/validation/test with an
+embargo gap. Later sessions with no valid expert labels are skipped with a
+warning; they do not fail the iteration. Their session metadata is marked
+`completed_no_labels`, not failed.
+
+Takeover samples are grouped by the complete `(session, intervention_id)`
+episode. Episodes, never individual frames, are assigned disjointly to
+train/validation/test. This avoids leakage between adjacent frames from one
+takeover.
+
+* The split of an episode depends only on `--seed`, the session folder name and
+  the episode id. Assignments are never rebalanced when later rounds add data,
+  so an old episode cannot migrate between train/validation/test and contaminate
+  longitudinal evaluation.
+* Hash buckets are not guaranteed to all contain an episode, even with three or
+  more takeovers. If any bucket is empty, the command prints a warning, records
+  the missing bucket names, and sets `takeover_holdout: false`. It does not
+  move old episodes to manufacture a holdout; checkpoint selection falls back
+  to the seed demonstration validation until all three buckets are populated.
+* Training samples of the same session that lie within `--gap` samples of a
+  held-out episode are dropped (`embargo_dropped_train_samples`).
+The seed's demonstration validation loss and the takeover validation loss are
+recorded separately. When takeover validation episodes exist, early stopping
+selects the checkpoint using `intervention_val_loss`. An epoch is eligible only
+if its demonstration validation loss is at most `--demo-regression-tolerance`
+(default 1.5) times the best demonstration loss seen so far, so fitting the
+takeovers cannot silently erase the original demonstrations
+(`eligible` in `training_history.json`). After training, the selected checkpoint is
+evaluated once on the held-out test episodes and both demonstration and
+intervention test losses are written to `test_metrics.json`.
+
+`iteration.json` also records takeover count, labeled sample count and
+estimated duration per source session. Duration is derived from the maximum
+camera-sample elapsed time in each takeover episode. Older sessions without
+`expert_label_valid` remain supported through the legacy `mode_flag == 0`
+filter.
+
+By default, takeover and original demonstration samples have equal loss
+weight. Set `--intervention-weight 1.5 --intervention-weight-seconds 3` to
+give only the first three seconds after each takeover 1.5 times the training
+loss weight; later manual driving in the same episode receives normal weight.
+Validation and test metrics remain unweighted. Each iteration
+re-trains from scratch on the full aggregated dataset to avoid forgetting the
+original BC demonstrations; always include the original BC session in the
+command.
+
+With few takeover episodes the held-out train/validation/test episodes are most
+of the takeover data. `--final-retrain` therefore fits a second model on all
+splits for exactly the best epoch count of the selection run and writes it to
+`model_final/best_policy.pt` (`final_checkpoint` in `iteration.json`). It has no
+held-out metrics of its own; the numbers of the selection run in `model/` are
+the ones to read, and `model_final` is the one to deploy.
+
+This implements the human-operated gating and aggregation/retraining loop.
+Automatic uncertainty-based takeover alerts are not included; the human still
+decides when to switch control.
+
+### 5b. Policy command bridge (`drive:=true`)
+
+`rc_interface` owns the STM32 serial port, so it also forwards the policy action
+`/dagger/policy_action` to the board. It is off unless `drive:=true` is given.
+The board still decides who drives: laptop commands are applied only while the
+PA1 switch selects the laptop and the PA0 block is not active, and the firmware
+falls back to neutral after 200 ms without a command. The bridge adds these
+rules on the laptop (all in `rc_interface/src/policy_command.py`):
+
+| Situation | What is sent |
+| --- | --- |
+| STM32 reports operator mode | nothing; the last transmitted command reference is preserved |
+| No STM32 telemetry for 0.5 s, or none yet | neutral (nothing before the first line) |
+| Laptop mode, no action yet or newest action older than 0.15 s | neutral |
+| Laptop mode, fresh action | the action, clamped to the configured window |
+| Malformed action (not two finite numbers) | rejected, never sent |
+| Node stops | neutral |
+| Serial write fails | node shuts down; the firmware times out to neutral |
+
+The newest fresh action is repeated at 50 Hz so the firmware watchdog stays
+fed. During operator mode the bridge sends nothing and preserves its last
+transmitted output reference; when laptop mode returns, the newest still-fresh
+policy action is sent and any configured rate limit continues from the last
+transmitted command rather than restarting from neutral. If no fresh action
+arrives, the bridge sends neutral; the STM32's existing 200 ms watchdog remains
+the independent firmware fallback when serial commands stop.
+
+Driving is refused unless all four bounds are explicitly supplied:
+`steer_min_v`, `steer_max_v`, `throttle_min_v`, and `throttle_max_v`.
+They must be measured/calibrated for the actual transmitter/vehicle and satisfy
+`0 <= min < max <= 3.3 V`. The defaults are invalid sentinels, not a usable
+full-range configuration. Do not infer limits from the nominal neutral values
+or copy example values from another vehicle. Optional
+`max_steer_step_v` and `max_throttle_step_v` limit voltage change per 50 Hz
+command (0 = disabled); choose them only after measuring the vehicle response.
+Sessions started with `drive:=true` have `policy_output: true` in
+`metadata.yaml`.
+
+Each policy action carries the original fixed-camera header through inference.
+The bridge rejects an action when its source frame is more than
+`max_input_age_s` old (default 0.2 s), and independently rejects an action
+that has been sitting in the bridge longer than `max_action_age_s` (default
+0.15 s). This uses the camera/laptop system clocks, so Raspberry Pi and laptop
+clock synchronization must be active. The source-age limit is configurable with the `max_input_age_s` launch
+argument; actual camera-to-command latency distribution still needs to be
+measured on the laptop. The bridge has been tested only with
+stand-in ROS and serial layers; it has not moved the car and has not been built
+with ROS.
+
+Run the hardware-independent labeling test:
+
+```bash
+ros2 run dagger_learning hg_dagger_smoke_test.py
+```
+
+## 6. Evaluate on the held-out test split
 
 ```bash
 ros2 run dagger_learning evaluate_policy.py \
@@ -145,14 +321,16 @@ ros2 run dagger_learning evaluate_policy.py \
 ```
 
 This writes `test_metrics.json` and `test_predictions.csv`. The test split
-is not used for training or normalization.
+is not used for training or normalization. For HG-DAgger manifests the metrics
+are also reported per label group (`groups.demonstration`, `groups.intervention`),
+and `test_predictions.csv` has a `label_group` column.
 
 Each output also reports a baseline that always predicts the training mean
 (`baseline_rmse`, `baseline_mae`) and `rmse_ratio_to_baseline`. A ratio near
 or above 1.0 means the model is no better than the baseline. This matters
 because most recorded rows can be the neutral stick position.
 
-## 6. Test a real checkpoint on one recorded sample
+## 7. Test a real checkpoint on one recorded sample
 
 ```bash
 ros2 run dagger_learning policy_checkpoint_smoke_test.py \
@@ -166,7 +344,7 @@ complete prediction using a real recorded sample. The test fails (status
 `FAIL`, exit code 1) if the prediction is outside the DAC range of 0-3.3 V.
 `within_training_range` is informational.
 
-## 7. Live policy input and inference
+## 8. Live policy input and inference
 
 The unified `dagger_data_collection_node` is the only process that subscribes
 to the raw camera, IMU, and vehicle topics. When inference is enabled, it
@@ -184,7 +362,7 @@ subscriptions to the raw sensor topics.
 | Topic | Type | Data |
 | --- | --- | --- |
 | `/dagger/policy_input` | `driftmodel_msg/msg/PolicyInput` | 160x120 grayscale images + IMU(6) + vehicle(7) |
-| `/dagger/policy_action` | `std_msgs/Float32MultiArray` | `[steer_voltage, throttle_voltage]` |
+| `/dagger/policy_action` | `driftmodel_msg/msg/PolicyAction` | source camera header + steering/throttle voltage |
 | `/dagger/policy_status` | `std_msgs/String` | `ok`, `ok_outside_training_range`, `out_of_range: ...` or an inference error |
 
 Synchronization tolerances are rotating camera 50 ms, IMU 10 ms, and vehicle
@@ -205,14 +383,16 @@ the label range seen in training, so the model is extrapolating.
 
 **Safety boundary:** this node only publishes predictions. It does not open
 the STM32 serial port, transmit commands, switch control modes, or actuate the
-car. Keep policy output disconnected from the actuator path until offline
-metrics, live input synchronization, output range, manual override, and a
-separate fail-safe control interface have been validated.
+car. Predictions reach the car only through the separate, opt-in command bridge
+(section 5b, `drive:=true`). Keep that off until offline metrics, live input
+synchronization, output range and the manual override have been checked.
 
-## 8. Development smoke tests
+## 9. Development smoke tests
 
 ```bash
 ros2 run dagger_learning dataset_split_smoke_test.py
+ros2 run dagger_learning hg_dagger_smoke_test.py
+ros2 run rc_interface policy_command_smoke_test.py
 ros2 run dagger_learning model_smoke_test.py
 ros2 run dagger_learning torch_dataset_smoke_test.py --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS
 ```

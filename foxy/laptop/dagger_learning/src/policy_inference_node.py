@@ -5,9 +5,9 @@ import math
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import Float32MultiArray, String
+from std_msgs.msg import String
 
-from driftmodel_msg.msg import PolicyInput
+from driftmodel_msg.msg import PolicyAction, PolicyInput
 from policy_inference import DAC_MAX_VOLTS, DAC_MIN_VOLTS, DAggerPolicyRunner
 
 
@@ -24,7 +24,7 @@ class PolicyInferenceNode(Node):
         self.runner = DAggerPolicyRunner(checkpoint, device="cpu")
         self._out_of_range = False
         self.action_pub = self.create_publisher(
-            Float32MultiArray, "/dagger/policy_action", 10)
+            PolicyAction, "/dagger/policy_action", 10)
         self.status_pub = self.create_publisher(
             String, "/dagger/policy_status", 10)
 
@@ -34,7 +34,8 @@ class PolicyInferenceNode(Node):
 
         self.get_logger().info(
             "Policy loaded. Subscribing only to C++ bridge output "
-            "/dagger/policy_input; publishing predictions, not actuator commands.")
+            "/dagger/policy_input; publishing predictions. This node never touches "
+            "the serial port; rc_interface sends them to the car when drive is on.")
 
     def _publish_status(self, message):
         status = String()
@@ -56,8 +57,8 @@ class PolicyInferenceNode(Node):
 
             if not action["within_dac_range"]:
                 # A value outside the DAC range can never be output. Report it and
-                # do not publish the action; a real control path still needs its own
-                # clamping and fail-safe before it is connected.
+                # do not publish the action. The command bridge then sees no new
+                # action and falls back to neutral once the last one is too old.
                 self._publish_status(
                     "out_of_range: steer={:.3f} throttle={:.3f} (DAC range {}-{} V), "
                     "action withheld".format(
@@ -71,8 +72,12 @@ class PolicyInferenceNode(Node):
                 self.get_logger().info("Policy output is back in range")
             self._out_of_range = False
 
-            output = Float32MultiArray()
-            output.data = [steer, throttle]
+            output = PolicyAction()
+            # Preserve the original fixed-camera timestamp through inference so
+            # the command bridge can reject actions from old observations.
+            output.header = msg.header
+            output.steer_voltage = steer
+            output.throttle_voltage = throttle
             self.action_pub.publish(output)
             if action["within_training_range"] is False:
                 self._publish_status("ok_outside_training_range")

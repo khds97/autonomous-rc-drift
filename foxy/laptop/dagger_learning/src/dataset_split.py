@@ -3,8 +3,8 @@
 
 With at least three sessions, whole sessions are assigned to splits. With one or
 two sessions, each session is split chronologically with an embargo gap between
-the three contiguous regions. Only operator-driven rows (mode_flag == 0) are
-included because laptop-mode control readbacks are not expert labels.
+the three contiguous regions. Only stable operator-labeled rows are included. New datasets use
+expert_label_valid; legacy datasets fall back to mode_flag == 0.
 """
 import argparse
 import csv
@@ -26,26 +26,58 @@ def read_session(session_dir):
         raise ValueError("No samples in {}".format(path))
     if "mode_flag" not in rows[0] or "sample_index" not in rows[0]:
         raise ValueError("{} is missing mode_flag or sample_index".format(path))
+    has_explicit_validity = "expert_label_valid" in rows[0]
     eligible = []
+    intervention_samples = 0
     for row in rows:
-        if int(row["mode_flag"]) == 0:
+        # New sessions require a stable operator-mode interval on both sides of
+        # the camera timestamp. Older datasets retain the original mode_flag rule.
+        valid = (int(row["expert_label_valid"]) == 1 if has_explicit_validity
+                 else int(row["mode_flag"]) == 0)
+        if valid:
             eligible.append(int(row["sample_index"]))
+            if int(row.get("intervention_id", 0)) > 0:
+                intervention_samples += 1
     if not eligible:
-        raise ValueError("No operator-driven samples (mode_flag=0) in {}".format(path))
-    return {"session_dir": session_dir, "all_rows": len(rows), "indices": eligible}
+        raise ValueError("No valid operator-labeled samples in {}".format(path))
+    return {
+        "session_dir": session_dir,
+        "all_rows": len(rows),
+        "indices": eligible,
+        "intervention_samples": intervention_samples,
+        "operator_demonstration_samples": len(eligible) - intervention_samples,
+        "label_rule": ("expert_label_valid == 1" if has_explicit_validity
+                       else "legacy mode_flag == 0"),
+    }
+
+
+def minimum_chronological_samples(gap):
+    """Smallest n that leaves non-empty 70/15/15 regions after both embargo gaps."""
+    n = max(1, 2 * gap + 1)
+    while True:
+        train_end = int(n * 0.70)
+        validation_end = int(n * 0.85)
+        if (train_end - gap > 0 and
+                validation_end - gap > train_end + gap and
+                n > validation_end + gap):
+            return n
+        n += 1
 
 
 def chronological_split(indices, gap):
     n = len(indices)
     train_end = int(n * 0.70)
     validation_end = int(n * 0.85)
-    train = indices[:max(0, train_end - gap)]
-    validation = indices[min(n, train_end + gap):max(min(n, validation_end - gap), min(n, train_end + gap))]
-    test = indices[min(n, validation_end + gap):]
+    train = indices[:train_end - gap]
+    validation = indices[train_end + gap:validation_end - gap]
+    test = indices[validation_end + gap:]
     if not train or not validation or not test:
+        required = minimum_chronological_samples(gap)
         raise ValueError(
-            "Not enough eligible samples ({}) for chronological split with gap {}; "
-            "collect more data or reduce --gap".format(n, gap))
+            "Not enough eligible samples for chronological 70/15/15 split: "
+            "have {}, need at least {} with gap={} on both sides of each boundary "
+            "(train={}, validation={}, test={}). Collect more data or reduce --gap."
+            .format(n, required, gap, len(train), len(validation), len(test)))
     return {"train": train, "validation": validation, "test": test}
 
 
@@ -94,10 +126,16 @@ def build_manifest(session_dirs, gap, seed):
         "strategy": strategy,
         "seed": seed,
         "embargo_samples": gap if strategy == "chronological_with_embargo" else 0,
-        "label_filter": "mode_flag == 0 (operator-driven samples only)",
+        "label_filter": "expert_label_valid == 1; legacy sessions fall back to mode_flag == 0",
         "source_sessions": [
-            {"session_dir": item["session_dir"], "rows": item["all_rows"],
-             "eligible_operator_samples": len(item["indices"])}
+            {
+                "session_dir": item["session_dir"],
+                "rows": item["all_rows"],
+                "eligible_expert_samples": len(item["indices"]),
+                "operator_demonstration_samples": item["operator_demonstration_samples"],
+                "intervention_samples": item["intervention_samples"],
+                "label_rule": item["label_rule"],
+            }
             for item in sessions
         ],
         "counts": counts,

@@ -10,7 +10,7 @@ measures that on the non-image part of one or more built DAgger sessions (datase
 2. Blocked temporal cross-validation of a small gradient-boosting model that predicts the
    steering and throttle labels from IMU and vehicle sensors, with and without `tire_pwm`.
 
-Only operator-driven samples (mode_flag = 0) are used. In laptop mode the voltages are the
+Only stable expert-labeled operator samples are used. New datasets require expert_label_valid = 1. In laptop mode the voltages are the
 DAC read-back of the model's own commands, which are not expert labels.
 
 The camera images are not used, so this answers the question only for the numeric inputs.
@@ -53,6 +53,11 @@ def load_operator_segments(session_dirs):
         values = {name: array[order] for name, array in values.items()}
 
         operator = values['mode_flag'] == 0
+        if 'expert_label_valid' in rows[0]:
+            stable = np.asarray(
+                [int(row['expert_label_valid']) == 1 for row in rows], dtype=bool)
+            stable = stable[order]
+            operator &= stable
         skipped_laptop_rows += int(np.sum(~operator))
         values = {name: array[operator] for name, array in values.items()}
         if len(values['anchor_receive_ns']) == 0:

@@ -64,6 +64,14 @@ class TorchDAggerDataset(Dataset):
                 sample["expert_action"],
                 dtype=torch.float32,
             ),
+            "intervention_id": torch.tensor(
+                sample["expert_flags"].get("intervention_id", 0),
+                dtype=torch.int64,
+            ),
+            "intervention_elapsed_ns": torch.tensor(
+                sample["expert_flags"].get("intervention_elapsed_ns", 0),
+                dtype=torch.int64,
+            ),
         }
 
     def close(self):

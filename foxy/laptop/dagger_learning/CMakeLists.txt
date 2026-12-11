@@ -5,6 +5,8 @@ find_package(ament_cmake REQUIRED)
 
 install(PROGRAMS
   src/session_manager.py
+  src/dagger_iteration.py
+  src/hg_dagger_smoke_test.py
   src/dataset_builder.py
   src/dataset_loader.py
   src/dataset_validator.py
