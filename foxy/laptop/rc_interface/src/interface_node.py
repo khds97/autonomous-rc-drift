@@ -37,7 +37,7 @@ class InterfaceNode(Node):
         self.declare_parameter('enable_policy_output', False)
         self.declare_parameter('policy_topic', '/dagger/policy_action')
         self.declare_parameter('command_rate_hz', 50.0)
-        self.declare_parameter('max_action_age_s', 0.15)
+        self.declare_parameter('max_action_age_s', 0.15)\n        self.declare_parameter('max_input_age_s', 0.2)
         self.declare_parameter('max_telemetry_age_s', 0.5)
         self.declare_parameter('steer_min_v', -1.0)
         self.declare_parameter('steer_max_v', -1.0)
@@ -84,7 +84,7 @@ class InterfaceNode(Node):
         self.command_timer = None
         if self.gate is not None:
             topic = self.get_parameter('policy_topic').value
-            self.create_subscription(Float32MultiArray, topic, self._on_policy_action, 1)
+            self.create_subscription(PolicyAction, topic, self._on_policy_action, 1)
             self.command_timer = self.create_timer(
                 1.0 / float(self.get_parameter('command_rate_hz').value),
                 self._send_command)
@@ -109,14 +109,20 @@ class InterfaceNode(Node):
             steer_window=(number('steer_min_v'), number('steer_max_v')),
             throttle_window=(number('throttle_min_v'), number('throttle_max_v')),
             max_action_age_s=number('max_action_age_s'),
+            max_input_age_s=number('max_input_age_s'),
             max_telemetry_age_s=number('max_telemetry_age_s'),
             max_steer_step_v=number('max_steer_step_v'),
             max_throttle_step_v=number('max_throttle_step_v'))
 
     def _on_policy_action(self, msg):
-        if not self.gate.submit(msg.data, time.monotonic()):
+        source_ns = int(msg.header.stamp.sec) * 1_000_000_000 + int(msg.header.stamp.nanosec)
+        source_age_s = (self.get_clock().now().nanoseconds - source_ns) / 1e9
+        accepted = self.gate.submit(
+            [msg.steer_voltage, msg.throttle_voltage],
+            time.monotonic(), input_age_s=source_age_s)
+        if not accepted:
             self._warn_throttled(
-                5.0, 'Rejected a malformed policy action (need two finite values)')
+                5.0, 'Rejected policy action: malformed values or source camera frame too old')
 
     def _send_command(self):
         if not self.usb.has_data:
