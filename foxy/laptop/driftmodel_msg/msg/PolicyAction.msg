@@ -1,1 +1,3 @@
-std_msgs/Header header\nfloat32 steer_voltage\nfloat32 throttle_voltage\n
+std_msgs/Header header
+float32 steer_voltage
+float32 throttle_voltage
