@@ -41,6 +41,10 @@ class PolicyCommandGate:
         """neutral is (steer_volts, throttle_volts). A step of 0 turns rate limiting off."""
         _check_window('steer', *steer_window)
         _check_window('throttle', *throttle_window)
+        limits = (max_action_age_s, max_input_age_s, max_telemetry_age_s,
+                  max_steer_step_v, max_throttle_step_v)
+        if not all(math.isfinite(value) for value in limits):
+            raise ValueError('age and step limits must be finite')
         if max_action_age_s <= 0 or max_input_age_s <= 0 or max_telemetry_age_s <= 0:
             raise ValueError('action, input and telemetry age limits must be positive')
         if max_steer_step_v < 0 or max_throttle_step_v < 0:
