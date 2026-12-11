@@ -35,13 +35,14 @@ def _check_window(name, low, high):
 class PolicyCommandGate:
     def __init__(self, neutral, steer_window=(DAC_MIN_VOLTS, DAC_MAX_VOLTS),
                  throttle_window=(DAC_MIN_VOLTS, DAC_MAX_VOLTS),
-                 max_action_age_s=0.15, max_telemetry_age_s=0.5,
+                 max_action_age_s=0.15, max_input_age_s=0.2,
+                 max_telemetry_age_s=0.5,
                  max_steer_step_v=0.0, max_throttle_step_v=0.0):
         """neutral is (steer_volts, throttle_volts). A step of 0 turns rate limiting off."""
         _check_window('steer', *steer_window)
         _check_window('throttle', *throttle_window)
-        if max_action_age_s <= 0 or max_telemetry_age_s <= 0:
-            raise ValueError('action and telemetry age limits must be positive')
+        if max_action_age_s <= 0 or max_input_age_s <= 0 or max_telemetry_age_s <= 0:
+            raise ValueError('action, input and telemetry age limits must be positive')
         if max_steer_step_v < 0 or max_throttle_step_v < 0:
             raise ValueError('step limits must not be negative')
         self.neutral = (float(neutral[0]), float(neutral[1]))
@@ -54,6 +55,7 @@ class PolicyCommandGate:
         if not (self.throttle_window[0] <= self.neutral[1] <= self.throttle_window[1]):
             raise ValueError('throttle neutral must lie inside the calibrated throttle window')
         self.max_action_age_s = float(max_action_age_s)
+        self.max_input_age_s = float(max_input_age_s)
         self.max_telemetry_age_s = float(max_telemetry_age_s)
         self.max_steer_step_v = float(max_steer_step_v)
         self.max_throttle_step_v = float(max_throttle_step_v)
@@ -62,7 +64,7 @@ class PolicyCommandGate:
         self._action_time = None
         self._last_output = self.neutral
         self.counters = {
-            'accepted': 0, 'rejected': 0, 'clamped': 0,
+            'accepted': 0, 'rejected': 0, 'rejected_stale_input': 0, 'clamped': 0,
             'sent_policy': 0, 'sent_neutral': 0, 'idle_ticks': 0,
         }
 
@@ -70,8 +72,12 @@ class PolicyCommandGate:
     def _clamp(value, low, high):
         return max(low, min(high, value))
 
-    def submit(self, data, now_s):
-        """Store a new policy action. Returns True when it was accepted."""
+    def submit(self, data, now_s, input_age_s=None):
+        """Store an action only if its source observation is recent enough."""
+        if input_age_s is not None:
+            if not math.isfinite(input_age_s) or input_age_s < -0.05 or input_age_s > self.max_input_age_s:
+                self.counters['rejected_stale_input'] += 1
+                return False
         try:
             values = [float(value) for value in data]
         except (TypeError, ValueError):
