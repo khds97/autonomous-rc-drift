@@ -16,8 +16,7 @@ from driftmodel_msg.msg import PolicyAction
 from expert_recorder import ExpertRecorder
 from policy_command import PolicyCommandGate
 from usb_receiver import (
-    STEER_NEUTRAL, THROTTLE_NEUTRAL, STEER_VOLT_MAX, STEER_VOLT_MIN,
-    THROTTLE_VOLT_MAX, THROTTLE_VOLT_MIN, USBReceiver)
+    STEER_NEUTRAL, THROTTLE_NEUTRAL, USBReceiver)
 
 # The firmware returns to neutral if no command arrives for 200 ms, so commands
 # have to be repeated well inside that time.
@@ -37,7 +36,8 @@ class InterfaceNode(Node):
         self.declare_parameter('enable_policy_output', False)
         self.declare_parameter('policy_topic', '/dagger/policy_action')
         self.declare_parameter('command_rate_hz', 50.0)
-        self.declare_parameter('max_action_age_s', 0.15)\n        self.declare_parameter('max_input_age_s', 0.2)
+        self.declare_parameter('max_action_age_s', 0.15)
+        self.declare_parameter('max_input_age_s', 0.2)
         self.declare_parameter('max_telemetry_age_s', 0.5)
         self.declare_parameter('steer_min_v', -1.0)
         self.declare_parameter('steer_max_v', -1.0)
