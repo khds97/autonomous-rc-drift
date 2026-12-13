@@ -66,7 +66,7 @@ class PolicyCommandGate:
 
         self._action = None
         self._action_time = None
-        self._laptop_driving = False
+        self._laptop_driving = True
         self._last_output = self.neutral
         self.counters = {
             'accepted': 0, 'rejected': 0, 'rejected_stale_input': 0, 'clamped': 0,
