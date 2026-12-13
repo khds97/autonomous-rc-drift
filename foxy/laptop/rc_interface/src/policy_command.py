@@ -5,9 +5,9 @@ It decides, once per send tick, whether to send nothing, the policy action, or
 the neutral command, and it never lets an unchecked value reach the serial port.
 
 Rules, in order:
-  1. The operator drives (STM32 mode 0): send nothing and preserve the last
-     transmitted policy output. The STM32 selects the operator input; its
-     existing 200 ms command watchdog remains responsible for command timeout.
+  1. The operator drives (STM32 mode 0): reject policy actions, discard any
+     cached action, and send nothing. On return to laptop mode, wait for a new
+     policy action. The STM32 selects the operator input during takeover.
   2. No fresh STM32 telemetry: the laptop cannot tell who drives, send neutral.
   3. No action yet, or the newest action is older than max_action_age_s: neutral.
   4. Otherwise send the newest action, clamped to the configured voltage window
@@ -66,6 +66,7 @@ class PolicyCommandGate:
 
         self._action = None
         self._action_time = None
+        self._laptop_driving = False
         self._last_output = self.neutral
         self.counters = {
             'accepted': 0, 'rejected': 0, 'rejected_stale_input': 0, 'clamped': 0,
@@ -76,8 +77,22 @@ class PolicyCommandGate:
     def _clamp(value, low, high):
         return max(low, min(high, value))
 
+    def set_laptop_driving(self, enabled):
+        """Track the STM32 selector and invalidate commands across takeovers."""
+        enabled = bool(enabled)
+        if enabled == self._laptop_driving:
+            return False
+        self._laptop_driving = enabled
+        self._action = None
+        self._action_time = None
+        self._last_output = self.neutral
+        return True
+
     def submit(self, data, now_s, input_age_s=None):
-        """Store an action only if its source observation is recent enough."""
+        """Store an action only in laptop mode and only for a recent observation."""
+        if not self._laptop_driving:
+            self.counters['rejected'] += 1
+            return False
         if input_age_s is not None:
             if not math.isfinite(input_age_s) or input_age_s < -0.05 or input_age_s > self.max_input_age_s:
                 self.counters['rejected_stale_input'] += 1
@@ -109,10 +124,9 @@ class PolicyCommandGate:
             self._last_output = self.neutral
             self.counters['sent_neutral'] += 1
             return (NEUTRAL_NO_TELEMETRY,) + self.neutral
+        if bool(laptop_driving) != self._laptop_driving:
+            self.set_laptop_driving(laptop_driving)
         if not laptop_driving:
-            # The STM32 is selecting the operator input. Do not overwrite its
-            # stored laptop command or reset the bridge's last transmitted output:
-            # a quick return to laptop mode should preserve driving continuity.
             self.counters['idle_ticks'] += 1
             return IDLE, None, None
         if self._action is None:
