@@ -27,6 +27,7 @@ def main():
     # Manual mode rejects actions and sends nothing; switching to laptop mode
     # starts with an empty cache and therefore sends neutral until a new action.
     gate = make_gate()
+    gate.set_laptop_driving(False)
     expect(not gate.submit([1.2, 1.9], 0.0),
            "manual mode must reject policy actions")
     decision, steer, throttle = gate.next_command(False, 0.01, 0.01)
