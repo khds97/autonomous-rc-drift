@@ -5,6 +5,7 @@ import csv
 import json
 import os
 import random
+import shutil
 import sys
 
 import numpy as np
@@ -182,10 +183,34 @@ def checkpoint_payload(model, args, normalization, manifest):
     }
 
 
+
+def publish_checkpoint(source_path, destination_path):
+    """Atomically update the stable inference checkpoint without touching session artifacts."""
+    destination_path = os.path.abspath(os.path.expanduser(destination_path))
+    destination_dir = os.path.dirname(destination_path)
+    os.makedirs(destination_dir, exist_ok=True)
+    temporary_path = destination_path + ".tmp.{}".format(os.getpid())
+    try:
+        shutil.copy2(source_path, temporary_path)
+        os.replace(temporary_path, destination_path)
+    finally:
+        try:
+            if os.path.exists(temporary_path):
+                os.unlink(temporary_path)
+        except OSError:
+            pass
+    return destination_path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split-manifest", required=True)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument(
+        "--publish-checkpoint",
+        default="~/ros2_ws/dagger_data/models/best_policy.pt",
+        help="atomically update the stable inference checkpoint after successful training; "
+             "use an empty string to disable publication")
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
@@ -334,6 +359,10 @@ def main():
                 "validation_components": None,
             })
             torch.save(payload, checkpoint_path)
+            published_checkpoint = None
+            if args.publish_checkpoint:
+                published_checkpoint = publish_checkpoint(
+                    checkpoint_path, args.publish_checkpoint)
             with open(os.path.join(output_dir, "training_history.json"), "w") as stream:
                 json.dump({"history": history, "epochs": total_epochs,
                            "final_fit_on_all_data": True,
@@ -343,6 +372,7 @@ def main():
                            "device": str(device)}, stream, indent=2)
                 stream.write("\n")
             print(json.dumps({"status": "trained", "checkpoint": checkpoint_path,
+                              "published_checkpoint": published_checkpoint,
                               "final_fit_on_all_data": True, "epochs": total_epochs,
                               "device": str(device)}, indent=2))
             return 0
@@ -385,8 +415,13 @@ def main():
                 "device": str(device), "test_metrics": test_summary,
             }, stream, indent=2)
             stream.write("\n")
+        published_checkpoint = None
+        if args.publish_checkpoint:
+            published_checkpoint = publish_checkpoint(
+                checkpoint_path, args.publish_checkpoint)
         print(json.dumps({
             "status": "trained", "checkpoint": checkpoint_path,
+            "published_checkpoint": published_checkpoint,
             "best_epoch": best_epoch, "best_selection_metric": best_metric,
             "best_selection_validation_loss": best_loss,
             "validation": {
