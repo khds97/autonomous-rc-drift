@@ -201,9 +201,9 @@ class InterfaceNode(Node):
 
         laptop_mode = (self.usb.mode_flag == 1)
         if laptop_mode != self._laptop_mode:
-            previous_mode = self._laptop_mode
             self._laptop_mode = laptop_mode
-            self.gate.set_laptop_driving(laptop_mode)
+            if self.gate is not None:
+                self.gate.set_laptop_driving(laptop_mode)
             if laptop_mode:
                 self._resume_source_stamp_ns = self.get_clock().now().nanoseconds
                 self.get_logger().warn(
