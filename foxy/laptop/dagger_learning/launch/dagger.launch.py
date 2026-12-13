@@ -19,13 +19,12 @@ def mode_is_recording(mode):
 
 VALID_MODES = ("record", "infer", "both")
 
-# A negative sentinel makes driving fail closed until the user supplies
-# measured/calibrated bounds for this particular car and transmitter.
+# Full STM32 DAC range defaults; every bound remains configurable as a launch argument.
 BRIDGE_LIMITS = (
-    ("steer_min_v", "-1.0", "calibrated lowest steering voltage"),
-    ("steer_max_v", "-1.0", "calibrated highest steering voltage"),
-    ("throttle_min_v", "-1.0", "calibrated lowest throttle voltage"),
-    ("throttle_max_v", "-1.0", "calibrated highest throttle voltage"),
+    ("steer_min_v", "0.0", "lowest allowed steering voltage (V)"),
+    ("steer_max_v", "3.3", "highest allowed steering voltage (V)"),
+    ("throttle_min_v", "0.0", "lowest allowed throttle voltage (V)"),
+    ("throttle_max_v", "3.3", "highest allowed throttle voltage (V)"),
     ("max_steer_step_v", "0.0", "largest steering change per command, 0 = no limit"),
     ("max_throttle_step_v", "0.0", "largest throttle change per command, 0 = no limit"),
     ("max_input_age_s", "0.2", "maximum camera-frame-to-bridge age in seconds"),
