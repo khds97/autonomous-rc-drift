@@ -4,7 +4,9 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <deque>
+#include <functional>
 #include <iomanip>
 #include <memory>
 #include <mutex>
