@@ -136,20 +136,6 @@ class InterfaceNode(Node):
     def _send_command(self):
         if not self.usb.has_data:
             return
-        laptop_mode = (self.usb.mode_flag == 1)
-        if laptop_mode != self._laptop_mode:
-            previous_mode = self._laptop_mode
-            self._laptop_mode = laptop_mode
-            self.gate.set_laptop_driving(laptop_mode)
-            if laptop_mode:
-                self._resume_source_stamp_ns = self.get_clock().now().nanoseconds
-                self.get_logger().warn(
-                    'STM32 returned to laptop mode; waiting for a policy frame '
-                    'generated after the mode switch')
-            else:
-                self._resume_source_stamp_ns = None
-                self.get_logger().warn(
-                    'STM32 operator takeover detected; cached policy action discarded')
         age_s = (time.monotonic_ns() - self.usb.last_rx_monotonic_ns) / 1e9
         decision, steer, throttle = self.gate.next_command(
             self.usb.mode_flag == 1, age_s, time.monotonic())
@@ -213,6 +199,20 @@ class InterfaceNode(Node):
             rclpy.shutdown()
             return
 
+        laptop_mode = (self.usb.mode_flag == 1)
+        if laptop_mode != self._laptop_mode:
+            previous_mode = self._laptop_mode
+            self._laptop_mode = laptop_mode
+            self.gate.set_laptop_driving(laptop_mode)
+            if laptop_mode:
+                self._resume_source_stamp_ns = self.get_clock().now().nanoseconds
+                self.get_logger().warn(
+                    'STM32 returned to laptop mode; waiting for a policy frame '
+                    'generated after the mode switch')
+            else:
+                self._resume_source_stamp_ns = None
+                self.get_logger().warn(
+                    'STM32 operator takeover detected; cached policy action discarded')
         if not self._record:
             if not self.usb.has_data:
                 self._warn_throttled(
