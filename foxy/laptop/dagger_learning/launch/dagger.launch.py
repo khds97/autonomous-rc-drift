@@ -138,8 +138,8 @@ def generate_launch_description():
             description="record: save data; infer: live inference; both: save and infer"),
         DeclareLaunchArgument(
             "checkpoint",
-            default_value="",
-            description="Trained best_policy.pt checkpoint required for infer/both"),
+            default_value="/home/ubuntu/ros2_ws/dagger_data/session_20261213_022549_108597/models/bc_with_tire_pwm/best_policy.pt",
+            description="Default trained best_policy.pt path; override with checkpoint:=/path/to/best_policy.pt"),
         DeclareLaunchArgument(
             "output_dir", default_value="dagger_data",
             description="Root directory for recorded sessions"),
