@@ -76,6 +76,8 @@ class InterfaceNode(Node):
         self._ready_time = 0.0
         self._recording_started = False
         self._last_decision = None
+        self._laptop_mode = None
+        self._resume_source_stamp_ns = None
         self._last_decision_log = 0.0
         self._last_summary = time.monotonic()
         # Start the warning timer now, so a warning only appears after a real delay.
@@ -117,6 +119,13 @@ class InterfaceNode(Node):
     def _on_policy_action(self, msg):
         source_ns = int(msg.header.stamp.sec) * 1_000_000_000 + int(msg.header.stamp.nanosec)
         source_age_s = (self.get_clock().now().nanoseconds - source_ns) / 1e9
+        if self._laptop_mode is not True:
+            self.gate.counters['rejected'] += 1
+            return
+        if (self._resume_source_stamp_ns is not None and
+                source_ns <= self._resume_source_stamp_ns):
+            self.gate.counters['rejected_stale_input'] += 1
+            return
         accepted = self.gate.submit(
             [msg.steer_voltage, msg.throttle_voltage],
             time.monotonic(), input_age_s=source_age_s)
@@ -127,6 +136,20 @@ class InterfaceNode(Node):
     def _send_command(self):
         if not self.usb.has_data:
             return
+        laptop_mode = (self.usb.mode_flag == 1)
+        if laptop_mode != self._laptop_mode:
+            previous_mode = self._laptop_mode
+            self._laptop_mode = laptop_mode
+            self.gate.set_laptop_driving(laptop_mode)
+            if laptop_mode:
+                self._resume_source_stamp_ns = self.get_clock().now().nanoseconds
+                self.get_logger().warn(
+                    'STM32 returned to laptop mode; waiting for a policy frame '
+                    'generated after the mode switch')
+            else:
+                self._resume_source_stamp_ns = None
+                self.get_logger().warn(
+                    'STM32 operator takeover detected; cached policy action discarded')
         age_s = (time.monotonic_ns() - self.usb.last_rx_monotonic_ns) / 1e9
         decision, steer, throttle = self.gate.next_command(
             self.usb.mode_flag == 1, age_s, time.monotonic())
