@@ -22,7 +22,7 @@
 #include "rclcpp/serialized_message.hpp"
 #include "rosbag2_cpp/converter_options.hpp"
 #include "rosbag2_cpp/storage_options.hpp"
-#include "rosbag2_cpp/writer.hpp"
+#include "rosbag2_cpp/writers/sequential_writer.hpp"
 #include "rosbag2_storage/serialized_bag_message.hpp"
 #include "rosbag2_storage/topic_metadata.hpp"
 
@@ -75,7 +75,7 @@ public:
     rosbag2_cpp::ConverterOptions converter_options;
     converter_options.input_serialization_format = "cdr";
     converter_options.output_serialization_format = "cdr";
-    writer_ = std::make_unique<rosbag2_cpp::Writer>();
+    writer_ = std::make_unique<rosbag2_cpp::writers::SequentialWriter>();
     writer_->open(storage_options, converter_options);
     writer_thread_ = std::thread(&FastRosbagRecorder::writerLoop, this);
 
@@ -118,10 +118,6 @@ private:
         rclcpp::QoS qos(rclcpp::KeepLast(100));
         qos.best_effort();
         qos.durability_volatile();
-        auto subscription = create_generic_subscription(topic_name, type_name, qos,
-          [this, topic_name, type_name](std::shared_ptr<rclcpp::SerializedMessage> message) {
-            onMessage(topic_name, type_name, message);
-          });
         QueueItem topic_item;
         topic_item.is_topic = true;
         topic_item.topic = metadata;
@@ -129,6 +125,10 @@ private:
           RCLCPP_ERROR(get_logger(), "Queue full registering topic %s", topic_name.c_str());
           continue;
         }
+        auto subscription = create_generic_subscription(topic_name, type_name, qos,
+          [this, topic_name, type_name](std::shared_ptr<rclcpp::SerializedMessage> message) {
+            onMessage(topic_name, type_name, message);
+          });
         {
           std::lock_guard<std::mutex> lock(subscriptions_mutex_);
           subscriptions_.emplace(topic_name, subscription);
@@ -213,7 +213,7 @@ private:
   std::string bag_uri_;
   int discovery_period_ms_{1000};
   std::size_t queue_capacity_{20000};
-  std::unique_ptr<rosbag2_cpp::Writer> writer_;
+  std::unique_ptr<rosbag2_cpp::writers::SequentialWriter> writer_;
   rclcpp::TimerBase::SharedPtr discovery_timer_;
   rclcpp::TimerBase::SharedPtr stats_timer_;
   std::mutex subscriptions_mutex_;
