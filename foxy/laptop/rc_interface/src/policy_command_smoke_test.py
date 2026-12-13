@@ -24,16 +24,22 @@ def expect(condition, message):
 
 
 def main():
-    # Operator drives: nothing is sent, even with a fresh action waiting.
+    # Manual mode rejects actions and sends nothing; switching to laptop mode
+    # starts with an empty cache and therefore sends neutral until a new action.
     gate = make_gate()
-    expect(gate.submit([1.2, 1.9], 0.0), "valid action rejected")
+    expect(not gate.submit([1.2, 1.9], 0.0),
+           "manual mode must reject policy actions")
     decision, steer, throttle = gate.next_command(False, 0.01, 0.01)
     expect(decision == IDLE and steer is None and throttle is None,
            "operator mode must send nothing")
-
-    # Laptop drives with a fresh action: the action is sent unchanged.
+    gate.set_laptop_driving(True)
     decision, steer, throttle = gate.next_command(True, 0.01, 0.02)
-    expect(decision == POLICY and (steer, throttle) == (1.2, 1.9), "fresh action not sent")
+    expect(decision == NEUTRAL_NO_ACTION and (steer, throttle) == NEUTRAL,
+           "laptop resume must wait for a new action")
+    expect(gate.submit([1.2, 1.9], 0.03), "valid laptop action rejected")
+    decision, steer, throttle = gate.next_command(True, 0.01, 0.04)
+    expect(decision == POLICY and (steer, throttle) == (1.2, 1.9),
+           "fresh laptop action not sent")
 
     # Actions from stale camera frames are rejected before they can replace
     # a fresh command, even if the bridge received them just now.
@@ -104,12 +110,19 @@ def main():
     expect(ramp[0] == (1.61, 1.87), "first step must start from neutral: {}".format(ramp))
     expect(ramp[-1] == (2.0, 2.07), "ramp did not converge as expected: {}".format(ramp))
 
-    # Operator takeover sends nothing and preserves the last transmitted output.
+    # Manual takeover clears cached policy state and resets the ramp reference.
+    gate.set_laptop_driving(False)
+    expect(not gate.submit([2.0, 2.2], 0.07),
+           "policy action must be rejected during manual takeover")
     gate.next_command(False, 0.01, 0.07)
-    gate.submit([2.0, 2.2], 0.07)
+    gate.set_laptop_driving(True)
     decision, steer, throttle = gate.next_command(True, 0.01, 0.08)
-    expect((round(steer, 3), round(throttle, 3)) == (2.0, 2.12),
-           "policy return must ramp from the last transmitted command, not neutral")
+    expect(decision == NEUTRAL_NO_ACTION and (steer, throttle) == NEUTRAL,
+           "manual-to-laptop transition must clear cached action")
+    gate.submit([2.0, 2.2], 0.09)
+    decision, steer, throttle = gate.next_command(True, 0.01, 0.10)
+    expect((round(steer, 3), round(throttle, 3)) == (1.61, 1.87),
+           "policy return must ramp from neutral after takeover")
 
     # A neutral command (stale action) resets the ramp reference to neutral.
     gate.next_command(True, 0.01, 1.0)
