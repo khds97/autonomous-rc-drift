@@ -119,7 +119,12 @@ vehicle input; it does not remove steering information visible in the
 steering-linked rotating camera.
 
 Training writes `best_policy.pt`, `normalization.json`, and
-`training_history.json`. The model predicts
+`training_history.json` in the session/iteration output directory. After a
+successful training run, it also atomically updates the stable deployment
+checkpoint at `~/ros2_ws/dagger_data/models/best_policy.pt` (override this with
+`--publish-checkpoint`; pass an empty value to disable publication). The stable
+copy is replaced only after training and evaluation complete, so inference
+never reads a partially copied checkpoint. The model predicts
 `[steer_voltage, throttle_voltage]` in volts.
 
 A checkpoint stores the model architecture version. A checkpoint trained with
@@ -201,7 +206,9 @@ ros2 run dagger_learning dagger_iteration.py \
 
 The output contains `split.json`, `model/best_policy.pt`,
 `model/training_history.json`, `model/test_metrics.json`, and
-`iteration.json`. The original BC session is explicitly selected with
+`iteration.json`. With `--final-retrain`, the final all-data checkpoint
+`model_final/best_policy.pt` is also published to the stable deployment path
+`~/ros2_ws/dagger_data/models/best_policy.pt` after the final fit succeeds. The original BC session is explicitly selected with
 `--seed-session` and split chronologically into train/validation/test with an
 embargo gap. Later sessions with no valid expert labels are skipped with a
 warning; they do not fail the iteration. Their session metadata is marked
@@ -271,7 +278,7 @@ rules on the laptop (all in `rc_interface/src/policy_command.py`):
 
 | Situation | What is sent |
 | --- | --- |
-| STM32 reports operator mode | nothing; the last transmitted command reference is preserved |
+| STM32 reports operator mode | reject policy actions, discard cached action, send nothing |
 | No STM32 telemetry for 0.5 s, or none yet | neutral (nothing before the first line) |
 | Laptop mode, no action yet or newest action older than 0.15 s | neutral |
 | Laptop mode, fresh action | the action, clamped to the configured window |
@@ -280,12 +287,12 @@ rules on the laptop (all in `rc_interface/src/policy_command.py`):
 | Serial write fails | node shuts down; the firmware times out to neutral |
 
 The newest fresh action is repeated at 50 Hz so the firmware watchdog stays
-fed. During operator mode the bridge sends nothing and preserves its last
-transmitted output reference; when laptop mode returns, the newest still-fresh
-policy action is sent and any configured rate limit continues from the last
-transmitted command rather than restarting from neutral. If no fresh action
-arrives, the bridge sends neutral; the STM32's existing 200 ms watchdog remains
-the independent firmware fallback when serial commands stop.
+fed. During operator mode the bridge rejects incoming policy actions and clears
+its cached action. When laptop mode returns, it sends neutral until it receives
+a policy frame generated after the mode transition; any configured rate limit
+restarts from neutral. If no fresh action arrives, the bridge continues sending
+neutral; the STM32's existing 200 ms watchdog remains the independent firmware
+fallback when serial commands stop.
 
 Driving is refused unless all four bounds are explicitly supplied:
 `steer_min_v`, `steer_max_v`, `throttle_min_v`, and `throttle_max_v`.
