@@ -68,6 +68,7 @@ Mcu.Pin21=PB6
 Mcu.Pin22=PB7
 Mcu.Pin23=VP_SYS_VS_Systick
 Mcu.Pin24=VP_USB_DEVICE_VS_USB_DEVICE_CDC_FS
+Mcu.Pin25=PA0
 Mcu.Pin2=PA1
 Mcu.Pin3=PA2
 Mcu.Pin4=PA3
