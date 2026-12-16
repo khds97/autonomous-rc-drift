@@ -27,6 +27,10 @@ The Foxy system is distributed across three devices. The Raspberry Pi 4 acquires
 
 ![ROS 2 Foxy system architecture](assets/system-architecture.svg)
 
+### Hardware setup
+
+![RC drift car hardware setup](images/structure.jpg)
+
 The diagram shows two separate sensor paths on the Raspberry Pi:
 
 - **Vehicle sensor path (driftmodel):** the existing vehicle sensor node publishes the data used by the laptop-side ROS 2 software. The Raspberry Pi and laptop exchange ROS 2 messages over the network.
