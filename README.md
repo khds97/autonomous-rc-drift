@@ -41,6 +41,10 @@ The repository contains development work across different ROS environments:
 
 ![ROS 2 Foxy system architecture](foxy/assets/system-architecture.svg)
 
+### Hardware Setup
+
+![Autonomous RC drift car hardware setup](foxy/images/structure.jpg)
+
 The Raspberry Pi 4 publishes vehicle telemetry and camera/IMU data over ROS 2 DDS. On the laptop, `dagger_data_collection` records camera, IMU and vehicle telemetry, `rc_interface` records STM32 steering/throttle telemetry over USB, and `dagger_learning` manages both recorders as one session. The STM32F401CCU6 provides the USB-connected RC transmitter signal interface. Full vehicle-system integration has not yet been validated.
 
 The Raspberry Pi and the laptop exchange the ROS 2 topics over the network (Wi-Fi).
