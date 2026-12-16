@@ -2,6 +2,8 @@
 
 A 1/10-scale autonomous RC drift car project focused on vehicle-state estimation, motion control, and learning-based autonomous drifting.
 
+Inspired first by the drifting culture portrayed in *Initial D* and later by Stanford's autonomous drifting DeLorean, Marty, this project explores how a small RC car can learn to drift autonomously using onboard cameras and vehicle sensors.
+
 ## Project Overview
 
 The goal of this project is to develop an RC car that can perform controlled drifting maneuvers autonomously. The system combines vehicle sensor data, ROS-based communication, and learning-based control.
