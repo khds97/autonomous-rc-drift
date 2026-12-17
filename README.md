@@ -85,9 +85,9 @@ The Noetic prototype was reviewed together with its recorded data. The main find
 - The wheel speed was computed from counters that were cleared every cycle, so it was too low and repeated. It is now computed from the time between magnet passes.
 - Almost no DAgger labels came from the policy's own states (162 of 12,401 samples).
 
-### Open problem found in the firmware
+### Interpreting action labels by control source
 
-While the laptop drives, the STM32 reports the voltage read back from its own DAC, which is the laptop's command, not the stick position. The human's commands are therefore not recorded in autonomous mode, and DAgger cannot relabel those states. The firmware has to report the stick ADC values in both modes.
+The STM32 reports the values selected by the hardware's switched control path. In transmitter mode, it reports the operator's stick ADC values; in laptop-control mode, it reports the laptop's policy commands represented by the STM32 DAC values. This is expected behavior for the current hardware, not a firmware defect. The dataset pipeline must use the control-source flag to distinguish human expert actions from policy actions: transmitter-mode values can be used as human expert labels, while laptop-mode DAC values must not be mislabeled as human demonstrations. Takeover samples collected after switching back to transmitter control can provide expert labels, provided the control-source flag and transition timestamps are recorded correctly.
 
 ## Repository Structure
 
