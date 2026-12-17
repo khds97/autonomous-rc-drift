@@ -71,8 +71,13 @@ After the camera, IMU and vehicle sensor publishers are running on the Raspberry
 and the laptop has the STM32 connected over USB:
 
 ```bash
-ros2 run dagger_learning session_manager.py
+ros2 launch dagger_learning dagger.launch.py mode:=record \
+  output_dir:=~/ros2_ws/dagger_data serial_port:=/dev/ACMSTM32
 ```
 
-The manager creates one session directory containing sensor streams and expert
-steering/throttle labels. Press Ctrl+C to stop both recorders and flush their queues.
+The launch starts the session manager, which coordinates the C++ sensor recorder
+and STM32 expert recorder. It waits for all required streams to become ready,
+starts them against a shared session marker, and builds the aligned dataset after
+shutdown. Press Ctrl+C to stop the session and flush the recorder queues. See the
+[`dagger_learning` README](dagger_learning/README.md) for inference, training,
+evaluation, and HG-DAgger workflows.
