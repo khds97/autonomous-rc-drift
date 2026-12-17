@@ -24,7 +24,7 @@ The repository contains development work across different ROS environments:
 
 **State from low-cost sensors.** An ISM330DHCX IMU, per-wheel hall sensors, the motor hall signals and a current sensor feed the state vector. Motor current is included as an estimate of the motor torque.
 
-**Control by imitation.** A human drives with the transmitter and the policy learns from these demonstrations (behavior cloning). A policy that only sees the states of the human's driving fails once it drifts away from them, so DAgger is used: the policy drives, the human's commands for the states it visits become new labels, and the dataset grows over several iterations. The command is mixed as `beta * human + (1 - beta) * policy` with `beta = 0.9^n`, so the policy takes over gradually. The policy is a small MLP (20 inputs, 11 and 5 hidden units, steering and throttle outputs) that runs on the laptop.
+**Learning and data aggregation.** The current Foxy pipeline starts with behavior-cloning demonstrations and supports human-guided DAgger (HG-DAgger): the policy can drive through an opt-in command bridge, and the operator can take control with the physical switch. Operator-labeled takeover episodes are identified and kept separate during train/validation/test splitting to reduce leakage between adjacent frames. The current policy uses two grayscale camera images together with IMU and vehicle telemetry; its training and deployment workflow is documented in [`dagger_learning`](foxy/laptop/dagger_learning/README.md).
 
 **The hardware interface.** An STM32 board sits between the transmitter and the car. A multiplexer selects either the transmitter signals or the two DAC outputs driven by the laptop, so the human can take over with a switch. A second switch gives a punishment signal for the reward.
 
@@ -53,11 +53,11 @@ The Raspberry Pi and the laptop exchange the ROS 2 topics over the network (Wi-F
 
 | Topic | Message | Source | Rate |
 |---|---|---|---|
-| `/camera/fixed/image_raw`, `/camera/rotating/image_raw` | `sensor_msgs/Image` (mono8, 640 x 480) | `sensor_publisher` | 30 FPS per camera (configured) |
+| `/camera/fixed/image_raw/compressed`, `/camera/rotating/image_raw/compressed` | `sensor_msgs/CompressedImage` (grayscale JPEG, 640 x 480 source) | `sensor_publisher` via `image_transport` | 30 FPS per camera (configured) |
 | `/imu/data_raw`, `/imu/data_calibrated` | `sensor_msgs/Imu` | `sensor_publisher` | 208 Hz configured, about 221 Hz measured |
 | `/sensors` | `driftmodel_msg/Sensors` (motor rpm, four wheel speeds, `tire_pwm`, current) | `driftmodel` | 60 Hz (configured) |
 
-The current laptop workflow records camera, IMU and vehicle telemetry through `dagger_data_collection`, and records STM32 steering/throttle telemetry through `rc_interface` into the same session. No `/ctrl_val` ROS topic is published.
+The current laptop workflow uses `dagger_learning` to coordinate one recording session: the C++ `dagger_data_collection` node records both compressed camera streams, `/imu/data_raw`, and `/sensors`, while `rc_interface` records STM32 steering/throttle telemetry and control-source flags over USB. The dataset builder aligns these streams offline; no `/ctrl_val` ROS topic is published.
 
 ## Verification
 
@@ -81,7 +81,7 @@ Verification is reported by development stage. Component and data-pipeline check
 
 The Noetic prototype was reviewed together with its recorded data. The main findings and what changed in this port are listed in [`foxy/README.md`](foxy/README.md#problems-found-in-the-noetic-prototype-and-what-changed). Examples:
 
-- `tire_pwm` correlates with the steering label (-0.64) and made the model look better than it was. It is no longer a model input by default.
+- `tire_pwm` correlates with the steering label (-0.64) and can leak steering information. The current Foxy policy includes it by default as a vehicle input, so the pipeline provides an explicit `--exclude-tire-pwm` ablation. Its use should be decided from moving-car data, not the historical Noetic result alone.
 - The wheel speed was computed from counters that were cleared every cycle, so it was too low and repeated. It is now computed from the time between magnet passes.
 - Almost no DAgger labels came from the policy's own states (162 of 12,401 samples).
 
@@ -110,6 +110,6 @@ The ROS 1 Noetic implementation is in the `noetic` branch (`noetic/`).
 
 ## Project Status
 
-The Raspberry Pi 4 camera and IMU publishers were built with `colcon` and verified publishing on the Pi as separate packages. They have since been merged into `sensor_publisher` with capture-time timestamps, and that merged package has been built and run on the Pi. Its camera and IMU timestamps were recorded together and analyzed (see [`foxy/README.md`](foxy/README.md#sensor-acquisition-and-timestamp-validation)); the camera-to-IMU offset is not measured yet. The remaining vehicle sensor hardware, STM32 controller, and complete laptop-to-car integration have not yet been verified as an integrated system.
+The merged Raspberry Pi `sensor_publisher` has been built and run, and the fixed camera, rotating camera, and IMU streams have been captured together for timestamp analysis. The laptop-side C++ recorder, STM32 telemetry recorder, session orchestration, dataset builder, and synthetic-data training/inference paths have been exercised to varying degrees. However, the full vehicle sensor path, physical command switching, real-serial policy output, and autonomous drifting have not been validated end to end. See [`foxy/README.md`](foxy/README.md#testing) for the component-by-component evidence and limitations.
 
 See [Foxy Testing](foxy/README.md#testing) for component-level test details.
