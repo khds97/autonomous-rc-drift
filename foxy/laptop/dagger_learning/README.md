@@ -152,11 +152,21 @@ on a session where the car actually moved. Then compare two full trainings, with
 
 ## 5. HG-DAgger human takeover, dataset aggregation and retraining
 
-The STM32 reports the actual selected control source in `mode_flag`:
-`0` means the operator/RC transmitter controls the car and `1` means the
-laptop controls it. The expert recorder stores the reported mode with every
-100 Hz control sample. It does not read joystick ADC values while laptop mode
-is active; laptop-mode DAC readbacks are never treated as expert labels.
+The STM32 reports the selected control source in `mode_flag` and records
+voltage values from that selected path. The meaning of the recorded values
+therefore depends on the mode:
+
+| `mode_flag` | Selected control source | Values reported by STM32 | Dataset meaning |
+| --- | --- | --- | --- |
+| `0` | RC transmitter | Operator stick ADC values | Human actions; eligible for expert labels when the sample passes the stable-mode checks |
+| `1` | Laptop | Laptop policy commands read back from the DAC path | Policy actions; never human expert labels |
+
+This is the expected behavior of the current switched hardware, not a firmware
+fault. The firmware does not need to report stick ADC values while laptop mode
+is active: the operator's stick is not the selected control path then. The
+expert recorder stores the reported mode and voltage values with every 100 Hz
+control sample, and the dataset builder uses the mode transitions to decide
+whether a camera sample has a valid human label.
 
 The dataset builder marks a camera sample as `expert_label_valid=1` only when
 the expert telemetry immediately before and after that camera timestamp is
