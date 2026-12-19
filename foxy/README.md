@@ -130,8 +130,8 @@ git sparse-checkout set foxy/laptop
 
 Create the ROS 2 workspace and link the laptop packages. The data collection and
 learning pipeline needs `driftmodel_msg`, `dagger_data_collection`, `rc_interface`
-and `dagger_learning`. `driftmodel` is only the legacy Noetic-style loop (see
-"Running the learning code"); link it only if you still want that.
+and `dagger_learning`. `driftmodel` is an optional legacy ROS 2 Foxy package ported from the Noetic prototype; it is separate from the current `dagger_learning` pipeline (see
+"Legacy Foxy driftmodel package"). Link it only if you need that older workflow.
 
 ```bash
 mkdir -p ~/foxy_ws/src
@@ -140,7 +140,7 @@ for package in driftmodel_msg dagger_data_collection rc_interface dagger_learnin
   ln -s ~/autonomous-rc-drift/foxy/laptop/$package ~/foxy_ws/src/$package
 done
 
-# Optional, legacy loop only:
+# Optional: legacy Foxy driftmodel package ported from Noetic:
 # ln -s ~/autonomous-rc-drift/foxy/laptop/driftmodel ~/foxy_ws/src/driftmodel
 ```
 
@@ -248,9 +248,9 @@ uncertainty-based takeover alerts are not implemented. An opt-in command bridge
 clamping and stale-command fail-safes; without it predictions are
 observation-only.
 
-### Legacy loop (`driftmodel`)
+### Legacy Foxy driftmodel package (ported from Noetic)
 
-The earlier Noetic-style loop is kept for reference and is not part of the current pipeline.
+This is ROS 2 Foxy code adapted from the earlier Noetic prototype. It remains in the Foxy branch for reference and for its older workflow, but it is separate from the current `dagger_learning` pipeline described above.
 DAgger is started by the `pose_flag` node (it runs `dagger.py`) or directly with
 `ros2 run driftmodel dagger.py`. Offline training: `ros2 run driftmodel train_agent.py <model_path> --data_dir <dir>`.
 Data and models go to `~/driftmodel/data` and `~/driftmodel/dagger_models` by default.
