@@ -245,8 +245,12 @@ public:
         warn_if_fps_differs("rotating", rotating_cam_.actual_fps());
 
         // --- Publishers ---
-        fixed_pub_    = image_transport::create_publisher(this, "/camera/fixed/image_raw");
-        rotating_pub_ = image_transport::create_publisher(this, "/camera/rotating/image_raw");
+        // Camera streams prioritize fresh frames over retransmitting stale ones.
+        // Use the sensor-data QoS profile (Best Effort, Keep Last) on both topics.
+        fixed_pub_ = image_transport::create_publisher(
+            this, "/camera/fixed/image_raw", rmw_qos_profile_sensor_data);
+        rotating_pub_ = image_transport::create_publisher(
+            this, "/camera/rotating/image_raw", rmw_qos_profile_sensor_data);
 
         // --- Start capture threads ---
         // The loops are paced by the cameras: each iteration waits for the next frame.
