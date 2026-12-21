@@ -8,6 +8,7 @@
 // ============================================
 
 #include <rclcpp/rclcpp.hpp>
+#include <rmw/qos_profiles.h>
 #include <sensor_msgs/msg/image.hpp>
 #include <std_msgs/msg/header.hpp>
 #include <image_transport/image_transport.hpp>
