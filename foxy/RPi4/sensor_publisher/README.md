@@ -22,6 +22,16 @@ This package publishes the two USB cameras and the ISM330DHCX IMU from the Raspb
 | `/sensors` | `driftmodel_msg/msg/Sensors` | Motor, wheel, steering and current measurements |
 
 ## Build
+## QoS policy
+
+| Topics | Publisher QoS | Rationale |
+|---|---|---|
+| `/camera/fixed/image_raw` and `/camera/rotating/image_raw` (including `/compressed` transports) | Sensor-data profile: **Best Effort**, Keep Last | Camera consumers should receive recent frames rather than wait for retransmission of stale frames. |
+| `/imu/data_raw` | Sensor-data profile: **Best Effort** | Appropriate for high-rate sensor measurements where freshness is important. |
+| `/sensors` | Default publisher QoS, depth 10: **Reliable** | Keeps reliable delivery for vehicle telemetry. |
+
+The camera publishers pass `rmw_qos_profile_sensor_data` to `image_transport::create_publisher`; the IMU publisher uses `rclcpp::SensorDataQoS()`. The vehicle sensor publisher uses the default depth-10 `create_publisher` QoS. The laptop `dagger_data_collection` subscriptions use `SensorDataQoS`, which is compatible with both Best Effort and Reliable publishers. A Reliable subscriber cannot connect to a Best Effort publisher; other subscribers (including visualization tools) must request a compatible QoS profile. Best Effort prioritizes freshness but does not guarantee delivery, so check actual rates and gaps during operation.
+
 
 The IMU node reads GPIO edge events with libgpiod (1.x API):
 
