@@ -246,12 +246,15 @@ public:
         warn_if_fps_differs("rotating", rotating_cam_.actual_fps());
 
         // --- Publishers ---
-        // Camera streams prioritize fresh frames over retransmitting stale ones.
-        // Use the sensor-data QoS profile (Best Effort, Keep Last) on both topics.
+        // Use Reliable delivery on the existing camera topics so visualization tools
+        // such as rqt_image_view can subscribe with their default Reliable QoS.
+        // Keep the sensor-data profile's history/depth and volatile durability.
+        auto camera_qos = rmw_qos_profile_sensor_data;
+        camera_qos.reliability = RMW_QOS_POLICY_RELIABILITY_RELIABLE;
         fixed_pub_ = image_transport::create_publisher(
-            this, "/camera/fixed/image_raw", rmw_qos_profile_sensor_data);
+            this, "/camera/fixed/image_raw", camera_qos);
         rotating_pub_ = image_transport::create_publisher(
-            this, "/camera/rotating/image_raw", rmw_qos_profile_sensor_data);
+            this, "/camera/rotating/image_raw", camera_qos);
 
         // --- Start capture threads ---
         // The loops are paced by the cameras: each iteration waits for the next frame.
