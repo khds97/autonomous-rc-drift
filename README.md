@@ -57,6 +57,10 @@ The Raspberry Pi and the laptop exchange the ROS 2 topics over the network (Wi-F
 | `/imu/data_raw`, `/imu/data_calibrated` | `sensor_msgs/Imu` | `sensor_publisher` | 208 Hz configured, about 221 Hz measured |
 | `/sensors` | `driftmodel_msg/Sensors` (motor rpm, four wheel speeds, `tire_pwm`, current) | `driftmodel` | 60 Hz (configured) |
 
+### ROS 2 QoS policy
+
+The Raspberry Pi publishers use QoS profiles according to the data stream. Both camera topics use the ROS 2 sensor-data profile (**Best Effort**, Keep Last), prioritizing fresh frames over retransmission of stale images. `/imu/data_raw` also uses the sensor-data profile (**Best Effort**). `/sensors` uses the default depth-10 publisher QoS (**Reliable**). The laptop `dagger_data_collection` subscriptions use `SensorDataQoS`; these Best Effort subscriptions are compatible with both Best Effort and Reliable publishers. A Reliable subscription would not be compatible with a Best Effort camera or IMU publisher.
+
 The current laptop workflow uses `dagger_learning` to coordinate one recording session: the C++ `dagger_data_collection` node records both compressed camera streams, `/imu/data_raw`, and `/sensors`, while `rc_interface` records STM32 steering/throttle telemetry and control-source flags over USB. The dataset builder aligns these streams offline; no `/ctrl_val` ROS topic is published.
 
 ## Verification
