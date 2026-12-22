@@ -50,6 +50,18 @@ Differences from the Noetic layout:
 - The recorded data and trained models were not carried over.
 
 ## Sensor acquisition and timestamp validation
+## ROS 2 QoS policy
+
+The Raspberry Pi publishers use QoS profiles suited to each stream:
+
+| Topics | Publisher reliability | Policy | Reason |
+|---|---|---|---|
+| `/camera/fixed/image_raw` and `/camera/rotating/image_raw` (including their compressed transports) | Best Effort | Sensor-data profile, Keep Last | Prefer fresh frames over retransmitting stale images. |
+| `/imu/data_raw` | Best Effort | Sensor-data profile | Suited to high-rate sensor measurements where recent samples are more useful than delayed retransmissions. |
+| `/sensors` | Reliable | Default publisher QoS, depth 10 | Retain reliable delivery for the vehicle telemetry stream. |
+
+The laptop `dagger_data_collection` subscriptions use `rclcpp::SensorDataQoS()`. A Best Effort subscription is compatible with either Best Effort or Reliable publishers. A Reliable subscription cannot connect to a Best Effort publisher, so tools subscribing to the camera or IMU topics should use a compatible sensor-data/Best Effort profile. QoS compatibility does not guarantee that a stream is loss-free; verify rates and gaps under the actual network and runtime load.
+
 
 The Raspberry Pi 4 `sensor_publisher` package combines the two V4L2 camera publishers and the ISM330DHCX IMU publisher.
 
