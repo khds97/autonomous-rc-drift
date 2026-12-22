@@ -78,8 +78,10 @@ public:
       throw;
     }
 
+    auto imu_qos = rclcpp::SensorDataQoS();
+    imu_qos.reliable();
     raw_publisher_ = create_publisher<sensor_msgs::msg::Imu>(
-      "/imu/data_raw", rclcpp::SensorDataQoS());
+      "/imu/data_raw", imu_qos);
 
     last_rate_log_ = std::chrono::steady_clock::now();
 
