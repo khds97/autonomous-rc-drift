@@ -26,11 +26,11 @@ This package publishes the two USB cameras and the ISM330DHCX IMU from the Raspb
 
 | Topics | Publisher QoS | Rationale |
 |---|---|---|
-| `/camera/fixed/image_raw` and `/camera/rotating/image_raw` (including `/compressed` transports) | Sensor-data profile: **Best Effort**, Keep Last | Camera consumers should receive recent frames rather than wait for retransmission of stale frames. |
+| `/camera/fixed/image_raw` and `/camera/rotating/image_raw` (including `/compressed` transports) | Sensor-data profile with **Reliable** reliability, Keep Last, Volatile | Compatible with visualization tools such as `rqt_image_view` using Reliable subscriptions. Reliable delivery can increase latency or queueing if a consumer cannot keep up; monitor frame rates and end-to-end delay during recording and driving. |
 | `/imu/data_raw` | Sensor-data profile: **Best Effort** | Appropriate for high-rate sensor measurements where freshness is important. |
 | `/sensors` | Default publisher QoS, depth 10: **Reliable** | Keeps reliable delivery for vehicle telemetry. |
 
-The camera publishers pass `rmw_qos_profile_sensor_data` to `image_transport::create_publisher`; the IMU publisher uses `rclcpp::SensorDataQoS()`. The vehicle sensor publisher uses the default depth-10 `create_publisher` QoS. The laptop `dagger_data_collection` subscriptions use `SensorDataQoS`, which is compatible with both Best Effort and Reliable publishers. A Reliable subscriber cannot connect to a Best Effort publisher; other subscribers (including visualization tools) must request a compatible QoS profile. Best Effort prioritizes freshness but does not guarantee delivery, so check actual rates and gaps during operation.
+The camera publishers start from `rmw_qos_profile_sensor_data` and override only reliability to **Reliable**; the history/depth and Volatile durability settings are retained. This applies to the existing raw and image_transport compressed topics; no additional image streams are created. The IMU publisher uses `rclcpp::SensorDataQoS()`. The vehicle sensor publisher uses the default depth-10 `create_publisher` QoS. The laptop `dagger_data_collection` subscriptions use `SensorDataQoS()`, which is compatible with Reliable camera publishers. Reliable delivery may cause retransmission or queueing when subscribers fall behind, so measure actual camera rates, message age and recording latency under load.
 
 
 The IMU node reads GPIO edge events with libgpiod (1.x API):
