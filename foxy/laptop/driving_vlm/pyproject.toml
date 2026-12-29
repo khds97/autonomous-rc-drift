@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "driving-vlm"
+version = "0.1.0"
+description = "Event-based VLM dataset tools for the autonomous RC drift project"
+requires-python = ">=3.8"
+dependencies = []
+
+[project.optional-dependencies]
+images = ["numpy>=1.20", "opencv-python-headless>=4.5", "Pillow>=8"]
+clip = ["torch>=1.10", "transformers>=4.30", "Pillow>=8"]
+evaluation = ["scikit-learn>=1.0"]
+dev = ["pytest>=7"]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
