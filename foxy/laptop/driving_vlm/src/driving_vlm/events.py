@@ -35,8 +35,6 @@ def make_events(rows, window_seconds=2.0, stride_seconds=1.0):
         if right > left:
             events.append({
                 "event_id": "event_{:06d}".format(event_number),
-                "session_id": os.path.basename(os.path.dirname(os.path.dirname(
-                    os.path.abspath(rows[0].get("_session_dir", "."))))),
                 "start_sample_index": int(rows[left]["sample_index"]),
                 "end_sample_index": int(rows[right]["sample_index"]),
                 "start_receive_ns": times[left],
