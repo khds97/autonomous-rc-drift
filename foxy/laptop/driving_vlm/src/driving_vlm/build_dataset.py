@@ -105,7 +105,7 @@ def export_events(session_dir, annotations_path, output_dir):
     output_path = os.path.abspath(os.path.join(output_dir, "vqa.jsonl"))
     with open(output_path, "w") as stream:
         for record in records:
-            stream.write(json.dumps(record, ensure_ascii=False) + "\\n")
+            stream.write(json.dumps(record, ensure_ascii=False) + chr(10))
     session_id = os.path.basename(os.path.abspath(session_dir))
     manifest = {
         "format_version": 1,
@@ -118,7 +118,7 @@ def export_events(session_dir, annotations_path, output_dir):
     }
     with open(os.path.join(output_dir, "manifest.json"), "w") as stream:
         json.dump(manifest, stream, indent=2)
-        stream.write("\\n")
+        stream.write(chr(10))
     print("Exported {} reviewed VQA records to {}".format(len(records), output_path))
     return output_path
 
