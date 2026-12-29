@@ -104,3 +104,28 @@ Only reviewed records with a non-`unknown` label and a non-empty explanation are
 ```bash
 pytest
 ```
+
+
+## Synthetic end-to-end pipeline (no real recordings required)
+
+Before collecting real RC-car data, generate clearly synthetic sessions and run
+the complete preparation pipeline:
+
+\`\`\`bash
+python -m driving_vlm.synthetic --output-dir ./synthetic_demo --sessions 3 --samples 90
+\`\`\`
+
+This creates three DAgger-layout fixture sessions with schematic grayscale JPEGs,
+generated sensor values, and timestamp alignment fields. It then runs inventory
+and synchronization checks, creates review windows, exports one explicitly
+synthetic reviewed VQA example per session, combines manifests, and writes
+session-level train/validation/test JSONL files.
+
+**Important:** synthetic images, sensor values, and labels exist only to test
+software integration. They are not real RC-car observations, must not be used
+to claim model performance, and must not be mixed into real training/evaluation
+datasets. Real event candidates remain unlabeled until reviewed by a human.
+
+The report is written to
+\`synthetic_demo/synthetic_pipeline_report.json\`. This verifies data plumbing;
+it does not validate VLM accuracy or real-world driving behavior.
