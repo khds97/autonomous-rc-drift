@@ -32,7 +32,7 @@ From this directory:
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
-pip install -e ".[dev]"
+pip install -e ".[dev,images]"
 ```
 
 Inventory completed sessions:
