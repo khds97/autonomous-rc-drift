@@ -59,12 +59,28 @@ python -m driving_vlm.build_dataset --session-dir ~/dagger_data/session_YYYYMMDD
   --annotations annotations/events.jsonl --output-dir datasets/session_001
 ```
 
-Create session-level train/validation/test splits:
+For multiple sessions, first combine their per-session manifests:
+
+```bash
+python -m driving_vlm.manifest \
+  --dataset-dir datasets/session_001 \
+  --dataset-dir datasets/session_002 \
+  --dataset-dir datasets/session_003 \
+  --output datasets/manifest.json
+```
+
+Create session-level train/validation/test JSONL files. All events from one
+recording session stay in the same split:
 
 ```bash
 python -m driving_vlm.split --manifest datasets/manifest.json \
-  --output datasets/splits.json --seed 42
+  --output datasets/splits.json --output-dir datasets/splits --seed 42
 ```
+
+The exported VQA records are model-neutral JSONL. A model-specific chat-template
+adapter and LoRA trainer should be added only after the target VLM and GPU
+environment are confirmed; CPU preparation does not attempt multi-billion-
+parameter fine-tuning.
 
 ## Annotation policy
 
