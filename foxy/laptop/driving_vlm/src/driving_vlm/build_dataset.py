@@ -51,6 +51,13 @@ def sensor_summary(rows):
                 "min": min(finite), "max": max(finite),
                 "mean": sum(finite) / len(finite),
             }
+    summary["control_source_counts"] = {
+        "operator_transmitter_mode_0": sum(int(row["mode_flag"]) == 0 for row in rows),
+        "laptop_dac_mode_1": sum(int(row["mode_flag"]) == 1 for row in rows),
+    }
+    summary["valid_human_expert_label_samples"] = sum(
+        int(row.get("expert_label_valid", 0)) == 1 for row in rows
+    )
     return summary
 
 
