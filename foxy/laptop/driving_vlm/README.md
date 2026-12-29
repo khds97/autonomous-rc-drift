@@ -19,6 +19,7 @@ The adapter follows `foxy/laptop/dagger_learning/src/dataset_builder.py` and `da
 - IMU: `accel_x/y/z`, `gyro_x/y/z`
 - Vehicle: `rpm`, `tire_pwm`, `fl_speed`, `fr_speed`, `rl_speed`, `rr_speed`, `current`
 - Expert control: `steer_voltage`, `throttle_voltage`, `mode_flag`, `expert_label_valid`, `intervention_id`
+- STM32 voltage telemetry follows the selected source: `mode_flag=0` is transmitter/operator input, while `mode_flag=1` is laptop/DAC output. Only `expert_label_valid=1` is treated as a valid human expert label.
 - Alignment deltas: `rotating_delta_ns`, `imu_delta_ns`, `sensors_delta_ns`, `expert_delta_ns`
 
 The existing loader decodes JPEGs to OpenCV BGR arrays. This project decodes the original JPEG payload and converts it to RGB only when exporting images for VLM input; grayscale JPEGs remain visually grayscale.
