@@ -146,7 +146,13 @@ def run_pipeline(output_dir, sessions=3, sample_count=90, sample_rate_hz=30):
             "session_id": os.path.basename(session_dir),
             "review_status": "reviewed",
             "failure_type": failure,
+            "observation": [{
+                "source": "synthetic_fixture",
+                "description": "Schematic synthetic image and generated sensor values; not a real observation.",
+            }],
             "evidence": ["synthetic_fixture: schematic image and generated sensor values"],
+            "cause_hypotheses": [],
+            "confidence": "medium",
             "explanation": (
                 "Synthetic demonstration annotation for {}. This is a software "
                 "pipeline fixture, not an observed RC-car failure.".format(failure)
