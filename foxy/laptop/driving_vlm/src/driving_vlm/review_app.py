@@ -1,18 +1,12 @@
-"""Local Streamlit interface for reviewing driving event annotations.
-
-Run with:
-    streamlit run -m driving_vlm.review_app
-"""
-import argparse
+"""Local Streamlit interface for reviewing driving event annotations."""
 import json
 import os
-from pathlib import Path
 
 import streamlit as st
 
-from .annotation import review_event
-from .build_dataset import read_payload
-from .schema import read_samples
+from driving_vlm.annotation import review_event
+from driving_vlm.build_dataset import read_payload
+from driving_vlm.schema import read_samples
 
 
 def _load_jsonl(path):
@@ -61,19 +55,13 @@ def _event_rows(event, by_index):
 
 
 def main():
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--session-dir", default="")
-    parser.add_argument("--events", default="")
-    parser.add_argument("--output", default="reviewed_annotations.jsonl")
-    args, _ = parser.parse_known_args()
-
     st.set_page_config(page_title="Driving VLM Annotation Review", layout="wide")
     st.title("Driving VLM · Annotation Review")
     st.caption("주행 이벤트를 확인하고 사람이 최종 라벨을 검토·저장합니다.")
 
-    session_dir = st.text_input("세션 디렉터리", value=args.session_dir)
-    events_path = st.text_input("이벤트 JSONL", value=args.events)
-    output_path = st.text_input("검토 결과 저장 경로", value=args.output)
+    session_dir = st.text_input("세션 디렉터리", value="")
+    events_path = st.text_input("이벤트 JSONL", value="")
+    output_path = st.text_input("검토 결과 저장 경로", value="reviewed_annotations.jsonl")
     if not session_dir or not events_path:
         st.info("세션 디렉터리와 events.jsonl 경로를 입력하세요.")
         st.stop()
@@ -179,7 +167,7 @@ def main():
         "판단이 불충분하면 unknown을 선택하고 검토 완료로 확정하지 마세요."
     )
 
-    observation_text = st.text_area(
+    observation_source = st.selectbox(\n        "관찰 출처", ["fixed_camera", "rotating_camera", "imu", "vehicle_sensors", "control"]\n    )\n    observation_text = st.text_area(
         "직접 관찰한 사실 (한 줄에 하나씩)",
         value="\n".join(
             item.get("description", "") for item in event.get("observation", [])
@@ -215,7 +203,7 @@ def main():
     )
 
     if st.button("검토 결과 저장", type="primary"):
-        observations = _parse_lines(observation_text, "human_review")
+        observations = _parse_lines(observation_text, observation_source)
         evidence = _parse_lines(evidence_text, evidence_source)
         causes = [
             {"cause": line.strip(), "status": cause_status}
