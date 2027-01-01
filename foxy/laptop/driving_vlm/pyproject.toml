@@ -13,6 +13,7 @@ dependencies = []
 images = ["numpy>=1.20", "opencv-python-headless>=4.5", "Pillow>=8"]
 clip = ["torch>=1.10", "transformers>=4.30", "Pillow>=8"]
 evaluation = ["scikit-learn>=1.0"]
+review = ["streamlit>=1.30", "pandas>=1.5", "numpy>=1.20", "opencv-python-headless>=4.5", "Pillow>=8"]
 dev = ["pytest>=7"]
 
 [tool.setuptools]
