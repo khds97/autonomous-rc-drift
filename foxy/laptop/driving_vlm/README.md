@@ -53,6 +53,32 @@ Create **unlabeled** review candidates (2-second windows, sampled at 1-second st
 python -m driving_vlm.events --session-dir ~/dagger_data/session_YYYYMMDD_HHMMSS --output annotations/events.jsonl
 ```
 
+## Human annotation review interface
+
+The local Streamlit app displays fixed/rotating camera frames and selected sensor
+signals for each event. It lets a reviewer enter observations, evidence, a
+failure type, possible causes, confidence, and an explanation. The app validates
+the annotation through `annotation.py` and writes reviewed records to a
+separate JSONL file; it does not modify the original event candidates or session.
+
+Install the optional UI dependencies:
+
+```bash
+pip install -e ".[review]"
+```
+
+Launch from this project directory:
+
+```bash
+streamlit run src/driving_vlm/review_app.py
+```
+
+Enter the completed session directory and the generated `events.jsonl` path
+in the app. Set the output path to `annotations/reviewed_annotations.jsonl`.
+Review one event at a time and save. Only reviewed annotations with a known
+failure type, at least one observation, at least one evidence item, and a
+non-empty explanation can be exported as VQA records.
+
 After a human has reviewed and edited the event annotations, export VQA records:
 
 ```bash
