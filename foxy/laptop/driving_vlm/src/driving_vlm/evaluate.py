@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 
 from .annotation import validate_annotation
 from .prediction import validate_prediction
@@ -135,11 +136,11 @@ def main():
     predictions = load_predictions(args.predictions)
     report = evaluate_annotations(annotations, predictions, model=args.model)
 
-    parent = __import__("os").path.dirname(__import__("os").path.abspath(args.output))
-    __import__("os").makedirs(parent, exist_ok=True)
+    parent = os.path.dirname(os.path.abspath(args.output))
+    os.makedirs(parent, exist_ok=True)
     with open(args.output, "w", encoding="utf-8") as stream:
         json.dump(report, stream, ensure_ascii=False, indent=2)
-        stream.write("\\n")
+        stream.write("\n")
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
