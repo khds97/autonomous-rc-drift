@@ -101,7 +101,8 @@ def make_prediction(event_id, model, failure_type="unknown", observations=None,
         prediction["prompt_version"] = prompt_version
 
     for item in prediction["cause_hypotheses"]:
-        item.setdefault("status", "unconfirmed")
+        if isinstance(item, dict):
+            item.setdefault("status", "unconfirmed")
 
     errors = validate_prediction(prediction)
     if errors:
