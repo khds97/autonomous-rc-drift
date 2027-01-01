@@ -155,3 +155,56 @@ datasets. Real event candidates remain unlabeled until reviewed by a human.
 The report is written to
 \`synthetic_demo/synthetic_pipeline_report.json\`. This verifies data plumbing;
 it does not validate VLM accuracy or real-world driving behavior.
+
+## Model prediction storage and evaluation
+
+Model outputs are stored separately from human-reviewed ground truth. The
+prediction schema and JSONL helpers are implemented in `prediction.py` and
+`prediction_store.py`. A prediction is identified by the pair
+`(event_id, model)`; duplicate pairs in one prediction file are rejected.
+
+A model adapter can create a record with `make_prediction()`, then persist it:
+
+```python
+from driving_vlm.prediction import make_prediction
+from driving_vlm.prediction_store import write_predictions
+
+prediction = make_prediction(
+    event_id="session_001_event_003",
+    model="your-vlm-name",
+    failure_type="understeer",
+    observations=[{
+        "source": "fixed_camera",
+        "description": "차량이 코너 바깥쪽으로 밀려나는 것으로 보임",
+    }],
+    cause_hypotheses=[{
+        "cause": "코너 진입 속도가 높았을 가능성",
+    }],
+    confidence="medium",
+    raw_output="원본 모델 응답",
+    model_version="model-version",
+    prompt_version="driving-vqa-v1",
+)
+write_predictions("predictions/predictions.jsonl", [prediction], append=True)
+```
+
+Evaluate one model against reviewed annotations:
+
+```bash
+python -m driving_vlm.evaluate \
+  --annotations annotations/reviewed_annotations.jsonl \
+  --predictions predictions/predictions.jsonl \
+  --model your-vlm-name \
+  --output reports/evaluation.json
+```
+
+The evaluator joins records by `event_id`, excludes annotations that are not
+reviewed or whose ground-truth label is `unknown`, and reports prediction
+coverage separately from accuracy. A model prediction of `unknown` counts as
+incorrect in overall accuracy and as an abstention for coverage; accuracy on
+non-unknown predictions is also reported. Install `.[evaluation]` for
+macro-F1, confusion matrix, and per-class metrics.
+
+Observation descriptions and cause hypotheses are not automatically scored by
+string equality. Their semantic correctness requires a separate human review
+protocol. Model-reported confidence is not a calibrated probability.
