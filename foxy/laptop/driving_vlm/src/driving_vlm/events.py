@@ -26,13 +26,19 @@ def make_events(rows, window_seconds=2.0, stride_seconds=1.0):
     events = []
     cursor = start_ns
     event_number = 0
+    left = 0
+    right = 0
 
     while cursor + window_ns <= end_ns:
         right_time = cursor + window_ns
-        selected = [
-            row for row in ordered
-            if cursor <= int(row["anchor_receive_ns"]) <= right_time
-        ]
+        while left < len(times) and times[left] < cursor:
+            left += 1
+        if right < left:
+            right = left
+        while right < len(times) and times[right] <= right_time:
+            right += 1
+        selected = ordered[left:right]
+
         if len(selected) >= 2:
             events.append({
                 "event_id": "event_{:06d}".format(event_number),
