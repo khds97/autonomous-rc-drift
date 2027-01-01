@@ -5,6 +5,7 @@ import json
 import math
 import os
 
+from .annotation import validate_annotation
 from .schema import FAILURE_TYPES, IMU_FIELDS, VEHICLE_FIELDS, EXPERT_FIELDS, read_samples
 
 
@@ -149,6 +150,10 @@ def export_events(session_dir, annotations_path, output_dir, max_frames=8):
             if not line.strip():
                 continue
             event = json.loads(line)
+            errors = validate_annotation(event)
+            if errors:
+                raise ValueError("Invalid annotation at line {}: {}".format(
+                    line_number, "; ".join(errors)))
             if event.get("review_status") != "reviewed":
                 continue
             failure_type = event.get("failure_type", "unknown")
